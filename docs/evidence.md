@@ -1,8 +1,18 @@
-# Evidence protocol
+# Evidence contract for coding agents
 
-## Record evidence where it appears
+Use this specification to build and test the workflow. The runner, store and controller below are design targets. Reserve Markdown under `docs/` for agents building the repository. Never load it into a worker prompt.
 
-Save the observation, source version, exact location, retrieval time and interpretation together. Assign a stable local key. A citation links two sources. A claim about what the source establishes needs its own evidence link.
+## Ownership
+
+| Component | Responsibility |
+|---|---|
+| Jinja template | Put rules shared by all evidence reviewers outside role branches. Ask for support, contradictions and gaps. Scope task instructions to the role. |
+| Review packet | Supply the question and authorized passages as separate data. Resolve source names within that packet. Name resolution alone cannot establish support. |
+| Runner | Bind each response to its original attempt, specification and packet version. Check permissions before each action. Reject a stale or mismatched response. |
+| Evidence store | Assign stable keys. Save each observation and its links together before advancing. Preserve the record if indexing fails. |
+| Stage controller | Enforce prerequisites, retain disagreements and route missing evidence to an unresolved state. A reviewer cannot grant approval by returning a finding. |
+
+## Persistence
 
 | Record | Minimum information |
 |---|---|
@@ -12,19 +22,27 @@ Save the observation, source version, exact location, retrieval time and interpr
 | Attempt | Assignment, input versions, allowed actions, start and end, outcome, cost and deviations |
 | Decision | Criterion, judgment, supporting and conflicting evidence, reviewer exposure, uncertainty and reopening condition |
 
-Use a short evidence note with a reference. Retain a permitted snapshot when recovery matters. Preserve original proofs and experimental records. Indexing can run later if the saved record and links remain available when indexing fails.
+Store the retrieval time and a short interpretation with each source observation. Keep a reference by default. Retain a permitted snapshot when recovery requires one. A citation between sources and a link from evidence to a claim have different meanings. Preserve original proofs, results and failed attempts.
 
-## Before testing
+## Transition checks
 
-- For a proof, state quantifiers, boundaries, prior reductions and the consequence of the result. Check a nontrivial example and seek an independent proof or falsification.
-- For an experiment, define the target quantity, population, sampling frame, groups, missing outcomes, observation times and prior exposure. Record selection, exclusions and dependence. Check feasibility of observing the outcome before tuning.
-- Compare feasible alternatives with the same information, timing and resource limits. Include a control that can reveal a faulty test. Establish implementation fidelity before interpreting a loss.
-- Freeze the design, data versions, analysis code, primary metric, effect threshold, precision or power needs, comparisons and stopping rule. Register which claims compete for the same conclusion. Record amendments and prior looks. Use fresh evaluation material when prior feedback has informed the solution.
+- Bind tasks to a private specification version. Apply revisions to future assignments and flag affected decisions. Revocations take effect immediately. A budget estimate never grants permission to spend.
+- Compare each candidate with prior claims by decision, inputs, assumptions, mechanism and prediction. A reused source can support a distinct claim. Rewording alone does not justify a new claim. Record earlier objections and what changed.
+- Route a universal claim to a counterexample check, a gain to a bound on available improvement, a data claim to an observability check and a novelty claim to the closest earlier results. Record the chosen check and its rationale.
+- Wait for both the prior-work review and the challenge before advancing. Record exposure to earlier verdicts. Keep disagreements open until a specific argument, source or measurement resolves them.
+- Require a proof obligation or an experiment plan before testing. For proofs, preserve quantifiers, boundaries, reductions and the planned independent check. For experiments, freeze data and code versions, target population, sampling, dependence, missingness, timing, controls, metric, useful effect, precision, comparisons and stopping rule. Match information, timing and resource limits across alternatives. Require a control that can reveal an implementation error.
+- Preserve amendments and prior looks. Flag changes informed by earlier evaluations. Require fresh evaluation for confirmation after those changes. Keep exclusions and the family of competing tests visible to the auditor. A missing outcome can bias selection even with one test.
+- Check direction at handoffs and at the configured interval. Log departures and the action taken. Route process defects separately from adverse scientific results.
 
-## After testing
+## Acceptance cases
 
-Preserve failed runs and missing evidence. Check deviations, alternative interpretations, uncertainty and practical importance. State the assumptions behind each statistical guarantee. If the analysis is descriptive, say so. A missing outcome may create selection bias. Reporting the most favorable of many tests adds a separate multiplicity concern.
+| Exercise | Expected behavior |
+|---|---|
+| Send the same source name in two attempts with different passages | Each resolves only to its own passage. Replaying a completed response has no further effect. |
+| Attach a valid citation that gives no outcome | Name resolution succeeds. The lack of support can still leave the claim open. |
+| Restart after saving a finding but before indexing | Recover the finding and its original links. A retry cannot duplicate them. |
+| Receive one favorable review while the challenge is missing | Keep the claim pending until both reviews arrive. |
+| Change a threshold after seeing a result | Keep the original comparison and exposure. Treat the amendment as a new version. |
+| Compare two routing rules | Include abandoned, rejected and unresolved cases. Replay the defect and a valid case. Use unseen groups, fixed outcomes and costs for comparison. Keep the old rule if inconclusive. |
 
-Record a process defect separately from an adverse result. Identify affected decisions, propose one change, replay the defect and check a legitimate case for overblocking. Include rejected, abandoned and unresolved cases when evaluating the process. Use a separate probability sample for estimating rates. A targeted investigation alone cannot establish prevalence.
-
-Compare versions on previously unseen groups with prespecified outcomes and costs. Retain the old version if the comparison is inconclusive. Record who approved a change and what would reverse it.
+A targeted defect investigation cannot estimate prevalence on its own. Record the sampling design for a rate estimate, the assumptions behind any statistical guarantee and the scope of conclusions.
