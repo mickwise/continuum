@@ -1,0 +1,7 @@
+<What changes for the reader, and why? One sentence.>
+
+**Checks** · <Tests and evaluations run → results. Explain any important omission.>
+
+**Statistical guarantee** · <Target, bound or interval, assumptions and scope. If none, say why.>
+
+**Limit** · <Main remaining risk, or one thing to inspect.>
