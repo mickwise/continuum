@@ -11,6 +11,13 @@ Apply these conventions to repository changes. For a pull request or a review fo
 - Use typed and versioned interfaces. Reserve enums for genuinely closed states. Use namespaced, versioned identifiers for extensible vocabularies. Test migrations and unknown values. Reject unknown privileges by default. Keep submitted evidence distinct from instructions.
 - Keep prompt templates, declared capabilities, input/output contracts, version and evaluation fixtures together in the owning plugin. Declare optional integrations. Avoid implicit network, model, billing or file access. A prompt cannot enforce access policy.
 
+## Data from other systems
+
+- Read changing values from the system that owns them. Use its supported API, schema or versioned export. Do not maintain a second list of models, options, limits or other external facts in code or prompts.
+- Validate the response, including pagination and which options belong together. Use the source's defaults. Recheck before acting. Show missing or stale data explicitly. Never substitute guessed values, zero usage or a test fixture.
+- Cache only what the task needs. Record the source, retrieval time and version or digest. Set an expiry. Pin the input used for a study so a refresh cannot change a recorded result. Keep account data out of shared artifacts.
+- Test changes at the source, removed options, partial responses and an unavailable service. Use approved access only.
+
 ## One documentation standard
 
 Use **full [NumPy style](https://numpydoc.readthedocs.io/en/latest/format.html)** throughout authored Python, including modules, private helpers, methods, constructors and tests. Document the class and its attributes as well. No short-form alternative for helpers. Apply sections in standard order wherever applicable. Omit inapplicable sections instead of filling them with empty headings.
