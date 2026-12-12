@@ -19,3 +19,7 @@ This boundary validates shape and citation membership. Empty citations allow an 
 Use Simplified Technical English. Give each role one objective. If two readers could act differently on a term, state the condition or observation that resolves the difference. For a decision, name who chooses, the available actions and the consequence of a wrong choice. For a comparison, state what must stay equal. Leave subject-specific values in the packet. Ask for missing evidence when a value is unknown.
 
 Put each Jinja control tag on its own line. Start each instruction on a new line. Separate the four rendered sections with a blank line. Review each role with an unrelated question and an incomplete source. Check that the task still makes sense and permits an inconclusive finding. The typed contract supplies the response format.
+
+## Document the plugin
+
+Use NumPy sections where they apply. Put the opening and closing triple double quotes on separate lines, including for a single sentence. Start the summary on the line immediately after the opening quotes. Apply the same layout to tests.

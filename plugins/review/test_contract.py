@@ -1,4 +1,5 @@
-"""Exercise the review boundary offline with real templates and JSON.
+"""
+Exercise the review boundary offline with real templates and JSON.
 
 Run the tests from the repository root with unittest.
 """
@@ -15,10 +16,13 @@ B = Source(name="repeat-study", passage="No baseline reported.")
 
 
 class ReviewTests(TestCase):
-    """Check separation of instructions, source data and citations."""
+    """
+    Check separation of instructions, source data and citations.
+    """
 
     def test_role_and_data_boundaries(self) -> None:
-        """Render every role without interpreting evidence as a template.
+        """
+        Render every role without interpreting evidence as a template.
 
         Returns
         -------
@@ -42,7 +46,8 @@ class ReviewTests(TestCase):
         self.assertEqual(len(rendered), len(get_args(Role)))
 
     def test_citation_scope(self) -> None:
-        """Resolve the same model response against two authorized source sets.
+        """
+        Resolve the same model response against two authorized source sets.
 
         Returns
         -------
@@ -58,7 +63,8 @@ class ReviewTests(TestCase):
             Packet(role="audit", question="What changed?", sources=(B,)).resolve(finding)
 
     def test_invalid_input(self) -> None:
-        """Reject duplicate names and serialized reference lists.
+        """
+        Reject duplicate names and serialized reference lists.
 
         Returns
         -------
@@ -71,7 +77,8 @@ class ReviewTests(TestCase):
             Finding.model_validate_json('{"reason":"Gap","sources":"[]"}')
 
     def test_decoded_tool_arguments(self) -> None:
-        """Resolve raw and decoded arrays through the same typed contract.
+        """
+        Resolve raw and decoded arrays through the same typed contract.
 
         Returns
         -------

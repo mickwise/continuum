@@ -1,4 +1,5 @@
-"""Prepare review instructions and resolve citations within one packet.
+"""
+Prepare review instructions and resolve citations within one packet.
 
 Only the review role selects the instructions. The question and source
 passages travel separately as task data.
@@ -32,7 +33,8 @@ Slug = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*
 
 
 def freeze_array(value: object) -> object:
-    """Convert a decoded JSON array to an immutable sequence.
+    """
+    Convert a decoded JSON array to an immutable sequence.
 
     Parameters
     ----------
@@ -49,7 +51,8 @@ def freeze_array(value: object) -> object:
 
 
 class Source(BaseModel):
-    """Represent one authorized passage.
+    """
+    Represent one authorized passage.
 
     Attributes
     ----------
@@ -65,7 +68,8 @@ class Source(BaseModel):
 
 
 class Finding(BaseModel):
-    """Represent a review result before scientific adjudication.
+    """
+    Represent a review result before scientific adjudication.
 
     Attributes
     ----------
@@ -81,7 +85,8 @@ class Finding(BaseModel):
 
 
 class Packet(BaseModel):
-    """Bind one role and one question to a fixed set of sources.
+    """
+    Bind one role and one question to a fixed set of sources.
 
     Attributes
     ----------
@@ -100,7 +105,8 @@ class Packet(BaseModel):
 
     @model_validator(mode="after")
     def distinct_names(self) -> "Packet":
-        """Reject ambiguous source names.
+        """
+        Reject ambiguous source names.
 
         Returns
         -------
@@ -117,7 +123,8 @@ class Packet(BaseModel):
         return self
 
     def instructions(self) -> str:
-        """Render the trusted template for the selected role.
+        """
+        Render the trusted template for the selected role.
 
         Returns
         -------
@@ -137,7 +144,8 @@ class Packet(BaseModel):
         return env.get_template("review.jinja").render(role=self.role)
 
     def resolve(self, finding: Finding) -> tuple[Source, ...]:
-        """Look up citations within this attempt's packet.
+        """
+        Look up citations within this attempt's packet.
 
         Parameters
         ----------
