@@ -1,37 +1,36 @@
 # Continuum
 
-Continuum is a workflow for finding and testing research ideas. It tracks which evidence changed a decision, which assumptions still need a test, and why a rejected idea might be worth revisiting.
+Continuum is a research workspace in development. Its goal is to help researchers find questions, run studies, write papers and manage submissions and revisions. Each claim in a draft should lead back to the evidence, assumptions and decisions behind it.
 
-The diagram describes the intended workflow. The review plugin prepares instructions and checks citation names. Scheduling, storage and experiment controls are still design work.
+**Available today** · The review plugin prepares role instructions and checks citation names. The workflow below is the design for the full application.
 
-## Claim lifecycle
+## Research lifecycle
 
 ```mermaid
 flowchart TD
-    E[External observations and new sources] --> S[Explore a problem]
-    G[Previous results and unresolved questions] --> S
-    S --> C[Compare a specific claim with prior work and alternatives]
-    C --> Q[Run the cheapest check that could change the decision]
-    Q --> K{Screen result}
-    K -->|Survives| W[Request two reviews]
-    W --> A[Check originality and assumptions]
-    W --> B[Try a counterexample or a competing method]
-    K -->|Unclear| U
-    K -->|Fails| H
-    A --> J[Reconcile both reviews]
-    B --> J
-    J --> T{Enough evidence for a test?}
-    T -->|Yes| F[Freeze a comparison or proof obligation]
-    T -->|Unclear| U[Keep the missing evidence visible]
-    T -->|No| H[Record the scope of the failure]
-    F --> R[Run the test or complete the proof]
-    R --> V[Audit the implementation and assumptions]
-    V --> P{Does the evidence meet the specification?}
-    P -->|Yes| D[Recommend with explicit limits]
-    P -->|Unclear| U
-    P -->|No| H
-    H -. New evidence .-> G
-    U -. New evidence .-> G
+    S[Explore new sources and previous findings] --> C[Compare a claim with prior work and alternatives]
+    C --> K{Does it survive the first check?}
+    K -->|Yes| W[Run outstanding reviews]
+    K -->|No or unclear| H[Record the objection or missing evidence]
+    W --> J{Review outcome}
+    J -->|Pending| W
+    J -->|Blocked or inconclusive| H
+    J -->|Requirements met| F[Freeze a test plan or proof obligation]
+    F --> T[Run a pilot or check a proof]
+    T --> P{Does the evidence justify a project?}
+    P -->|No or unclear| H
+    H -. New evidence .-> C
+    P -->|Yes| O[Recommend a project]
+    O -->|Researcher selects project| R[Conduct the study and record results]
+    R --> D[Write the paper and link claims to evidence]
+    D --> V[Review and revise the manuscript]
+    V -->|More work needed| R
+    V -->|Author approval| A[Track the submission and decision]
+    A -->|Revision or resubmission| V
+    A -->|Withdrawn or declined| Z[Archive the submission]
+    A -->|Accepted| B[Prepare the final manuscript]
 ```
 
-For coding agents and contributors, the [evidence contract](docs/evidence.md) defines ownership, invariants and acceptance cases. Project specifications, records and results stay private.
+The project specifies which reviews a claim needs. For example, it can require a prior-work search, a counterexample or a statistical audit. Worker capacity determines how many tasks run at once.
+
+The [evidence contract](docs/evidence.md) describes how to implement and test these transitions. Keep project specifications, records and drafts private.
