@@ -63,3 +63,25 @@ class ReviewTests(TestCase):
             Packet(role="compare", question="Which test?", sources=(A, A))
         with self.assertRaises(ValidationError):
             Finding.model_validate_json('{"reason":"Gap","sources":"[]"}')
+
+    def test_decoded_tool_arguments(self) -> None:
+        """Resolve raw and decoded arrays through the same typed contract.
+
+        Returns
+        -------
+        None
+            Parsed and raw citations resolve to the authorized passages.
+            Invalid elements, encoded strings and sets are rejected.
+        """
+        packet = Packet(role="audit", question="What changed?", sources=(B,))
+        for values, expected in [(["repeat-study"], (B,)), ([], ())]:
+            raw = {"reason": "No control", "sources": values}
+            parsed = Finding.model_validate(raw)
+            self.assertEqual(packet.resolve(parsed), expected)
+            self.assertEqual(Packet.model_validate(packet.model_dump(mode="json")), packet)
+            self.assertEqual(Finding.model_validate_json(parsed.model_dump_json()), parsed)
+            values.clear()
+            self.assertEqual(packet.resolve(parsed), expected)
+        for invalid in ("[]", [1], ["bad alias"], {"repeat-study"}):
+            with self.assertRaises(ValidationError):
+                Finding.model_validate({"reason": "No control", "sources": invalid})

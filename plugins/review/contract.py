@@ -8,11 +8,28 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
 
 Role = Literal["discover", "compare", "priority", "challenge", "audit"]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Slug = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")]
+
+
+def freeze_array(value: object) -> object:
+    """Convert a decoded JSON array to an immutable sequence.
+
+    Parameters
+    ----------
+    value : object
+        A field as supplied by the caller or tool adapter.
+
+    Returns
+    -------
+    object
+        A tuple for lists. All other inputs pass through unchanged so
+        strict field and element validators can reject invalid data.
+    """
+    return tuple(value) if isinstance(value, list) else value
 
 
 class Source(BaseModel):
@@ -44,7 +61,7 @@ class Finding(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     reason: Text
-    sources: tuple[Slug, ...]
+    sources: Annotated[tuple[Slug, ...], BeforeValidator(freeze_array)]
 
 
 class Packet(BaseModel):
@@ -63,7 +80,7 @@ class Packet(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     role: Role
     question: Text
-    sources: tuple[Source, ...] = Field(min_length=1)
+    sources: Annotated[tuple[Source, ...], BeforeValidator(freeze_array)] = Field(min_length=1)
 
     @model_validator(mode="after")
     def distinct_names(self) -> "Packet":
