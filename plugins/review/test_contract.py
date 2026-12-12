@@ -1,0 +1,65 @@
+"""Exercise the review boundary offline with real templates and JSON.
+
+Run the tests from the repository root with unittest.
+"""
+
+from typing import get_args
+from unittest import TestCase
+
+from pydantic import ValidationError
+
+from plugins.review.contract import Finding, Packet, Role, Source
+
+A = Source(name="first-study", passage="{{ secret }}")
+B = Source(name="repeat-study", passage="No baseline reported.")
+
+
+class ReviewTests(TestCase):
+    """Check separation of instructions, source data and citations."""
+
+    def test_role_and_data_boundaries(self) -> None:
+        """Render every role without interpreting evidence as a template.
+
+        Returns
+        -------
+        None
+            Assertions check role coverage and preservation of literal input.
+        """
+        rendered = set()
+        for role in get_args(Role):
+            packet = Packet(role=role, question="Untrusted input", sources=(A,))
+            instructions = packet.instructions()
+            self.assertNotIn("Untrusted input", instructions)
+            self.assertNotIn(A.passage, instructions)
+            self.assertEqual(Packet.model_validate_json(packet.model_dump_json()), packet)
+            rendered.add(instructions)
+        self.assertEqual(len(rendered), len(get_args(Role)))
+
+    def test_citation_scope(self) -> None:
+        """Resolve the same model response against two authorized source sets.
+
+        Returns
+        -------
+        None
+            The first packet accepts both sources in the cited order.
+            The second must reject a source it does not contain.
+        """
+        raw = '{"reason":"No control","sources":["repeat-study","first-study"]}'
+        finding = Finding.model_validate_json(raw)
+        full = Packet(role="audit", question="What changed?", sources=(A, B))
+        self.assertEqual(full.resolve(finding), (B, A))
+        with self.assertRaises(ValueError):
+            Packet(role="audit", question="What changed?", sources=(B,)).resolve(finding)
+
+    def test_invalid_input(self) -> None:
+        """Reject duplicate names and serialized reference lists.
+
+        Returns
+        -------
+        None
+            Both invalid inputs must fail before the result can be used.
+        """
+        with self.assertRaises(ValidationError):
+            Packet(role="compare", question="Which test?", sources=(A, A))
+        with self.assertRaises(ValidationError):
+            Finding.model_validate_json('{"reason":"Gap","sources":"[]"}')
