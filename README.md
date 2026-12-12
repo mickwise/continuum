@@ -1,10 +1,22 @@
 # Continuum
 
-Continuum is a research workspace in development. Its goal is to help researchers find questions, run studies, write papers and manage submissions and revisions. Each claim in a draft should lead back to the evidence, assumptions and decisions behind it.
+Continuum is a research workspace in development. Its goal is to let a reader trace a claim in a paper back to the question, test, evidence and decisions that shaped it.
 
-## Try one review locally
+## What works today
 
-The [review plugin](plugins/review/README.md) prepares a task and checks its citations. Run this example from the repository root with [uv](https://docs.astral.sh/uv/) in a Bash or Zsh shell. The first run may download Python and its dependencies. The example makes no model call.
+The [review plugin](plugins/review/README.md) prepares instructions for a reviewer and checks citations against the passages you supply. You choose a review task, give each passage a short name and submit a finding with its citations.
+
+Suppose a trial log records a start time. Can you cite it to say the trial finished?
+
+- **The plugin checks the reference.** It returns the supplied passage and rejects unknown or repeated names.
+- **The reviewer checks the conclusion.** A start time leaves completion unknown. A valid reference alone cannot establish accuracy, originality or statistical validity.
+
+The plugin runs locally. It does not call a model or run a study.
+
+<details>
+<summary>Try the citation check locally</summary>
+
+Run this example from the repository root with [uv](https://docs.astral.sh/uv/) in Bash or Zsh. The first run may download Python and its dependencies.
 
 ```sh
 uv run --no-project --python 3.13 --with jinja2==3.1.6 --with pydantic==2.14.4 python - <<'PY'
@@ -19,17 +31,21 @@ print(packet.resolve(finding)[0].passage)
 PY
 ```
 
-The example supplies a finding by hand. You should see the audit instructions followed by the original passage. Change the cited name to `other-log` and the lookup raises `ValueError`.
+The example supplies a finding by hand. You should see the audit instructions followed by the original passage. Change only the name in `Finding` to `other-log` and the lookup raises `ValueError`.
 
-## What the plugin checks
-
-- **Instructions** · The selected role chooses a trusted Jinja template branch. Send the question and passages separately as task data. Keep the response tied to its original packet.
-- **References** · A packet requires distinct source names. The resolver rejects unknown or repeated citations. An empty list can report a gap.
-- **Limits** · A valid citation can still lead to a wrong conclusion. The log above establishes a start time. It says nothing about completion. The plugin cannot verify the source, prevent every misleading instruction in a passage or guarantee statistical validity.
+</details>
 
 ## Planned workflow
 
-The runner will assign tasks, the store will preserve versions and evidence, and the stage controller will check prerequisites. Scheduling, experiment controls and the writing workspace are planned.
+1. **Explore.** Compare a question with prior work and alternative explanations. Record what would rule the idea out.
+2. **Test.** Set the review requirements for each claim. Fix the comparison or proof obligation before the pilot. Keep failed attempts and open questions.
+3. **Write.** Choose a project, conduct the study and link claims in each manuscript version to the results that support them.
+4. **Submit.** Track reviews, author responses, revisions and decisions for each venue. Authors control submission.
+
+<details>
+<summary>How the stages connect</summary>
+
+A task queue will schedule the required reviews as workers become available. A controller will check prerequisites before a claim moves forward. A versioned store will preserve the evidence behind each decision.
 
 ```mermaid
 flowchart TD
@@ -56,6 +72,8 @@ flowchart TD
     A -->|Accepted| B[Prepare the final manuscript]
 ```
 
-The project specifies which reviews a claim needs. For example, it can require a prior-work search, a counterexample or a statistical audit. Worker capacity determines how many tasks run at once.
+</details>
 
-The [evidence contract](docs/evidence.md) describes how to implement and test these transitions. Keep project specifications, records and drafts private.
+Keep research records, project settings and drafts private.
+
+[Contributor and agent instructions](AGENTS.md) · [Evidence contract](docs/evidence.md)
