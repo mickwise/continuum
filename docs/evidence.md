@@ -35,6 +35,10 @@ Store the retrieval time and a short interpretation with each source observation
 - Preserve amendments and prior looks. Flag changes informed by earlier evaluations. Require fresh evaluation for confirmation after those changes. Keep exclusions and the family of competing tests visible to the auditor. A missing outcome can bias selection even with one test.
 - Check direction at handoffs and at the configured interval. Log departures and the action taken. Route process defects separately from adverse scientific results.
 
+## Implementing published methods
+
+Cite the source, edition and section. Derive the behavior from the method and state its assumptions. Write the code independently. Do not copy or translate book code. Check the implementation against hand calculations, boundary cases and an independent reference. Record where the method can fail.
+
 ## From findings to a paper
 
 - Open a project only on the researcher's decision. Keep the selected claim version, supporting evidence and unresolved limitations. Link experiments, proof versions and optional formal checks to that project.

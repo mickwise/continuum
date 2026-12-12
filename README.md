@@ -2,9 +2,34 @@
 
 Continuum is a research workspace in development. Its goal is to help researchers find questions, run studies, write papers and manage submissions and revisions. Each claim in a draft should lead back to the evidence, assumptions and decisions behind it.
 
-**Available today** · The review plugin prepares role instructions and checks citation names. The workflow below is the design for the full application.
+## Try one review locally
 
-## Research lifecycle
+The [review plugin](plugins/review/README.md) prepares a task and checks its citations. Run this example from the repository root with [uv](https://docs.astral.sh/uv/) in a Bash or Zsh shell. The first run may download Python and its dependencies. The example makes no model call.
+
+```sh
+uv run --no-project --python 3.13 --with jinja2==3.1.6 --with pydantic==2.14.4 python - <<'PY'
+from plugins.review.contract import Finding, Packet, Source
+
+note = Source(name="trial-log", passage="The trial started at noon.")
+packet = Packet(role="audit", question="Did the trial finish?", sources=[note])
+print(packet.instructions())
+
+finding = Finding(reason="There is no end time.", sources=["trial-log"])
+print(packet.resolve(finding)[0].passage)
+PY
+```
+
+The example supplies a finding by hand. You should see the audit instructions followed by the original passage. Change the cited name to `other-log` and the lookup raises `ValueError`.
+
+## What the plugin checks
+
+- **Instructions** · The selected role chooses a trusted Jinja template branch. Send the question and passages separately as task data. Keep the response tied to its original packet.
+- **References** · A packet requires distinct source names. The resolver rejects unknown or repeated citations. An empty list can report a gap.
+- **Limits** · A valid citation can still lead to a wrong conclusion. The log above establishes a start time. It says nothing about completion. The plugin cannot verify the source, prevent every misleading instruction in a passage or guarantee statistical validity.
+
+## Planned workflow
+
+The runner will assign tasks, the store will preserve versions and evidence, and the stage controller will check prerequisites. Scheduling, experiment controls and the writing workspace are planned.
 
 ```mermaid
 flowchart TD
