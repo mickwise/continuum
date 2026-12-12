@@ -29,10 +29,16 @@ class ReviewTests(TestCase):
         for role in get_args(Role):
             packet = Packet(role=role, question="Untrusted input", sources=(A,))
             instructions = packet.instructions()
+            sections = instructions.split("\n\n")
+            self.assertEqual(len(sections), 4, role)
+            for text, label in zip(sections, ("Task", "Context", "Constraints", "Evidence")):
+                heading, _, body = text.partition("\n")
+                self.assertEqual(heading, f"# {label}", role)
+                self.assertTrue(body.strip(), role)
             self.assertNotIn("Untrusted input", instructions)
             self.assertNotIn(A.passage, instructions)
             self.assertEqual(Packet.model_validate_json(packet.model_dump_json()), packet)
-            rendered.add(instructions)
+            rendered.add(sections[0])
         self.assertEqual(len(rendered), len(get_args(Role)))
 
     def test_citation_scope(self) -> None:

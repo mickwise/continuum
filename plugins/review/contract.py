@@ -1,7 +1,23 @@
-"""Prepare a review and validate references against its evidence.
+"""Prepare review instructions and resolve citations within one packet.
 
-Keep trusted instructions separate from task data. The caller authenticates
-the attempt, supplies the authorized sources and owns persistent keys.
+Only the review role selects the instructions. The question and source
+passages travel separately as task data.
+
+Notes
+-----
+The caller authenticates the attempt and supplies its authorized sources.
+`Packet.resolve` checks citation names and returns the matching passages.
+The reviewer must judge whether those passages support the finding.
+
+Examples
+--------
+A source can belong to the packet and still leave the question open.
+
+>>> log = Source(name="log", passage="The test started at noon.")
+>>> packet = Packet(role="audit", question="Did it pass?", sources=(log,))
+>>> gap = Finding(reason="No outcome was recorded.", sources=("log",))
+>>> packet.resolve(gap)[0].passage
+'The test started at noon.'
 """
 
 from pathlib import Path
