@@ -1,44 +1,55 @@
 """
 Validate immutable project records and their submitted evidence.
 
-Python callers supply UUID objects and tuples. Nested records can be
-model instances or dictionaries. Use `model_validate_json` for UUID strings
-and arrays on the wire. Validation preserves nonblank text exactly, rejects
-unknown fields and rechecks nested records. It performs no I/O and leaves
-caller inputs unchanged on failure.
+Python callers supply UUID objects and ordered tuples of records. Each
+record can be a model instance or a dictionary. Evidence also accepts a
+decoded list or one legacy passage. JSON output always represents evidence
+as a nonempty array. Use `model_validate_json` for UUID strings on the wire.
+Validation preserves nonblank text exactly, rejects unknown fields and
+rechecks nested records. It performs no I/O and leaves inputs unchanged.
 
 Notes
 -----
-History checks project-wide identity uniqueness and claim membership.
-The store owns insertion order and enforces these constraints on writes.
-Use unique keys in JSON. Pydantic keeps the last value for a repeated key
-before field validation, so a model cannot recover the overwritten value.
-A passage records what a contributor supplied. Its presence establishes
-neither source authenticity nor support for a claim or objection.
+History checks project-wide identity uniqueness and resolves claim links
+within the supplied snapshot. The application handles duplicate JSON keys
+before model validation and enforces relationships on persistent writes.
+The reader must assess source authenticity and the reasoning behind each
+claim or objection.
 
 Examples
 --------
-An objection can challenge the inference while preserving the same passage.
+A later observation can motivate both an objection and a competing claim.
 
 >>> log = Passage(source="Clock log", version="1", locator="line 1",
 ...               text="  Started at noon.\\n")
->>> claim = Claim(premise="The clock started.", inference="It ran for an hour.",
+>>> stop = Passage(source="Clock log", version="2", locator="line 2",
+...                text="Stopped at 12:10.")
+>>> claim = Claim(premise="The clock started at noon.",
+...               inference="It ran for the scheduled hour.",
 ...               conclusion="It stopped at one.", evidence=log)
->>> objection = Objection(claim_id=claim.id, target="inference",
-...                       reason="The log gives no duration.", evidence=log)
->>> history = History(project=Project(name="Clocks"), claims=(claim,),
+>>> claim.evidence == (log,)
+True
+>>> rival = Claim(premise="The log lists a start and a stop.",
+...               inference="These times bound the same run.",
+...               conclusion="It ran for ten minutes.", evidence=(log, stop))
+>>> objection = Objection(claim_id=claim.id, counterclaim_id=rival.id,
+...                       target="inference", reason="The run ended early.",
+...                       evidence=(stop,))
+>>> history = History(project=Project(name="Clocks"), claims=(claim, rival),
 ...                   objections=(objection,))
 >>> restored = History.model_validate_json(history.model_dump_json())
 >>> restored == history
 True
->>> restored.objections[0].evidence.text
+>>> restored.claims[1].evidence[0].text
 '  Started at noon.\\n'
+>>> restored.objections[0].counterclaim_id == restored.claims[1].id
+True
 """
 
 from typing import Annotated, Literal, Self
 from uuid import UUID, uuid4
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 
 def _nonblank(value: str) -> str:
@@ -59,6 +70,11 @@ def _nonblank(value: str) -> str:
     ------
     ValueError
         If the string is empty or consists entirely of whitespace.
+
+    Notes
+    -----
+    Python's whitespace definition includes separators such as U+001C.
+    Stripping whitespace during validation would alter literal excerpts.
     """
     if not value or value.isspace():
         raise ValueError("Expected nonblank text")
@@ -163,9 +179,39 @@ class Passage(_Record):
     text: _Text
 
 
+def _as_passages(value: object) -> object:
+    """
+    Adapt a single passage or a decoded array for strict tuple validation.
+
+    Parameters
+    ----------
+    value : object
+        Unvalidated evidence from a claim or objection.
+
+    Returns
+    -------
+    object
+        A one-element tuple for a passage instance or dictionary, or an
+        ordered tuple for a list. Other inputs pass through unchanged for
+        Pydantic to validate. The caller retains the original input.
+    """
+    if isinstance(value, (Passage, dict)):
+        return (value,)
+    if isinstance(value, list):
+        return tuple(value)
+    return value
+
+
+_Passages = Annotated[tuple[Passage, ...], Field(min_length=1)]
+Evidence = Annotated[
+    _Passages,
+    BeforeValidator(_as_passages, json_schema_input_type=_Passages | Passage),
+]
+
+
 class Claim(_Record):
     """
-    Bind the three parts of one claim to the passage submitted with it.
+    Bind the three parts of one claim to its submitted passages.
 
     Parameters
     ----------
@@ -177,8 +223,9 @@ class Claim(_Record):
         Nonblank reasoning from the premise to the conclusion.
     conclusion : str
         Nonblank assertion being advanced.
-    evidence : Passage
-        Required passage or dictionary of passage fields.
+    evidence : tuple or list of Passage or Passage
+        One or more ordered passages. Each can be a dictionary. A single
+        passage supplied directly is retained as a one-element tuple.
 
     Attributes
     ----------
@@ -190,8 +237,8 @@ class Claim(_Record):
         Submitted reasoning.
     conclusion : str
         Submitted conclusion.
-    evidence : Passage
-        Validated passage retained with this claim.
+    evidence : tuple of Passage
+        Nonempty, immutable passages in the submitted order.
 
     Raises
     ------
@@ -204,12 +251,16 @@ class Claim(_Record):
     premise: _Text
     inference: _Text
     conclusion: _Text
-    evidence: Passage
+    evidence: Evidence
 
 
 class Objection(_Record):
     """
-    Address one component of a claim with a reason and a passage.
+    Challenge a claim component and optionally cite a competing claim.
+
+    Each objection carries its own reason and evidence. A competing claim
+    supplies a separate argument with its own passages. History resolves
+    both claim identities when validating a complete snapshot.
 
     Parameters
     ----------
@@ -221,8 +272,12 @@ class Objection(_Record):
         Exact component under challenge.
     reason : str
         Nonblank explanation of the objection.
-    evidence : Passage
-        Required passage or dictionary of passage fields.
+    evidence : tuple or list of Passage or Passage
+        One or more ordered passages. Each can be a dictionary. A single
+        passage supplied directly is retained as a one-element tuple.
+    counterclaim_id : UUID or None, optional
+        Identifier of a different claim advancing a competing argument.
+        Defaults to None for a challenge without a competing claim.
 
     Attributes
     ----------
@@ -234,21 +289,43 @@ class Objection(_Record):
         Selected component.
     reason : str
         Original explanation.
-    evidence : Passage
-        Validated passage retained with this objection.
+    evidence : tuple of Passage
+        Nonempty, immutable passages in the submitted order.
+    counterclaim_id : UUID or None
+        Competing claim identity, if supplied.
 
     Raises
     ------
     pydantic.ValidationError
-        If a required field is missing, the target is unknown, any field
-        or passage is invalid or an unknown field is supplied.
+        If a required field is missing, the target is unknown, both claim
+        IDs agree, a field or passage is invalid or an extra key is supplied.
     """
 
     id: UUID = Field(default_factory=uuid4)
     claim_id: UUID
     target: _Target
     reason: _Text
-    evidence: Passage
+    evidence: Evidence
+    counterclaim_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _distinct_claims(self) -> Self:
+        """
+        Prevent a claim from serving as its own competing argument.
+
+        Returns
+        -------
+        Self
+            The unmodified objection with zero or one competing claim.
+
+        Raises
+        ------
+        ValueError
+            The competing and challenged claim IDs are identical.
+        """
+        if self.counterclaim_id == self.claim_id:
+            raise ValueError("A counterclaim must differ from the challenged claim")
+        return self
 
 
 class History(_Record):
@@ -256,7 +333,8 @@ class History(_Record):
     Represent an immutable snapshot of a project in the supplied order.
 
     Every project, claim and objection in the snapshot has a distinct ID.
-    Each objection must name a claim in this snapshot.
+    Each objection must name a claim in this snapshot. Any counterclaim
+    must also appear here as a separate claim with its own evidence.
 
     Parameters
     ----------
@@ -290,7 +368,7 @@ class History(_Record):
     @model_validator(mode="after")
     def _check_identities(self) -> Self:
         """
-        Check that each objection addresses one unambiguous claim.
+        Resolve both ends of each objection within the supplied history.
 
         Returns
         -------
@@ -312,6 +390,9 @@ class History(_Record):
         record_ids = claim_ids.union((self.project.id,), (item.id for item in self.objections))
         if len(record_ids) != 1 + len(self.claims) + len(self.objections):
             raise ValueError("Duplicate project record ID")
-        if any(item.claim_id not in claim_ids for item in self.objections):
-            raise ValueError("Unknown claim ID")
+        for item in self.objections:
+            if item.claim_id not in claim_ids:
+                raise ValueError("Unknown claim ID")
+            if item.counterclaim_id is not None and item.counterclaim_id not in claim_ids:
+                raise ValueError("Unknown counterclaim ID")
         return self

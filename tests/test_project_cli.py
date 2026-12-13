@@ -1,5 +1,5 @@
 """
-Check project persistence and objection scope through the command line.
+Check project persistence, linked arguments and refusals through the CLI.
 
 Each command starts a new Python interpreter. Only the SQLite project
 and its recovery journal persist between commands in pytest's temporary
@@ -69,7 +69,8 @@ def _run(
     payload : str or bytes or dict of str to object or None, optional
         The project name for create. For claim or object, pass a dictionary
         or raw JSON bytes to preserve duplicate keys. For show, pass
-        "--recover" to allow rollback or None for a read-only request.
+        "--recover" to allow rollback, an invalid option to test refusal
+        or None for a read-only request.
 
     Returns
     -------
@@ -114,9 +115,10 @@ def _success(
     """
     Require a single JSON response and verify every field of a new record.
 
-    For writes the CLI supplies a version 4 UUID. All caller-supplied values,
-    including whitespace in passages, must survive exactly. The caller checks
-    the complete history returned by show against previously accepted records.
+    For writes the CLI supplies a version 4 UUID. A legacy passage becomes
+    a one-element array and an omitted counterclaim is null. All submitted
+    text and passage order must survive exactly. The caller compares the
+    history returned by show with the previously accepted records.
 
     Parameters
     ----------
@@ -154,9 +156,53 @@ def _success(
         identity = record.get("id")
         assert isinstance(identity, str)
         assert UUID(identity).version == 4
-        fields = {"name": payload} if isinstance(payload, str) else payload
+        fields = {"name": payload} if isinstance(payload, str) else dict(payload)
+        if isinstance(fields.get("evidence"), dict):
+            fields["evidence"] = [fields["evidence"]]
+        if action == "object":
+            fields.setdefault("counterclaim_id", None)
         assert record == {"id": identity, **fields}
     return record
+
+
+def _refusal(
+    action: str, project: Path, payload: str | bytes | dict[str, object] | None = None
+) -> bytes:
+    """
+    Require a private diagnostic and no result from a rejected command.
+
+    Parameters
+    ----------
+    action : str
+        Public command invoked in an isolated interpreter.
+    project : pathlib.Path
+        Caller-owned temporary project path, possibly absent.
+    payload : str or bytes or dict of str to object or None, optional
+        Input for the selected command, omitted by default for plain show.
+
+    Returns
+    -------
+    bytes
+        Nonempty standard error for further checks by the caller.
+
+    Raises
+    ------
+    AssertionError
+        The status differs from 2, a result was printed or the diagnostic
+        includes a traceback or a private filename.
+    OSError, subprocess.TimeoutExpired
+        The command could not finish. The caller checks persistent state.
+    TypeError, ValueError
+        The fixture could not be encoded as JSON.
+    """
+    result = _run(action, project, payload)
+    assert result.returncode == 2
+    assert result.stdout == b""
+    assert result.stderr.strip()
+    assert b"Traceback" not in result.stderr
+    assert os.fsencode(project.name) not in result.stderr
+    assert b"review input.json" not in result.stderr
+    return result.stderr
 
 
 def test_reopen_claim_with_a_later_objection(tmp_path: Path) -> None:
@@ -196,6 +242,71 @@ def test_reopen_claim_with_a_later_objection(tmp_path: Path) -> None:
     objection = _success("object", path, {**_OBJECTION, "claim_id": claim["id"]})
     assert len({project["id"], claim["id"], objection["id"]}) == 3
     assert _success("show", path) == {**original, "objections": [objection]}
+
+
+def test_reopen_competing_claim_with_ordered_passages(tmp_path: Path) -> None:
+    """
+    Link a challenge to a different cited claim and preserve passage order.
+
+    The entry count and the guest list support different interpretations.
+    Both the original claim and the objection cite multiple passages. A
+    new process must find both arguments, the two distinct links and the
+    exact submitted passages in each record's own order.
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Pytest-owned directory for a disposable register.
+
+    Returns
+    -------
+    None
+        The final read checks the complete synthetic history.
+
+    Raises
+    ------
+    AssertionError
+        An append fails, a passage moves or a link points to the wrong claim.
+    ValueError
+        A command emitted invalid JSON or a malformed identifier.
+    OSError, subprocess.TimeoutExpired
+        A subprocess or its temporary input failed. Earlier writes may remain.
+    """
+    path = tmp_path / "counts.sqlite3"
+    project = _success("create", path, "Visitor counts")
+    roll = {
+        "source": "Example guest list",
+        "version": "May edition",
+        "locator": "Totals",
+        "text": "  Nine distinct visitors signed in.\r\n",
+    }
+    entries = _success("claim", path, {**_CLAIM, "evidence": [_CLAIM["evidence"], roll]})
+    visitors = _success(
+        "claim",
+        path,
+        {
+            "premise": "Nine names appear on the guest list.",
+            "inference": "Every visitor signed in exactly once.",
+            "conclusion": "Nine people visited the reading room.",
+            "evidence": [roll],
+        },
+    )
+    challenge = _success(
+        "object",
+        path,
+        {
+            **_OBJECTION,
+            "claim_id": entries["id"],
+            "counterclaim_id": visitors["id"],
+            "evidence": [roll, _OBJECTION["evidence"]],
+        },
+    )
+    assert entries["id"] != visitors["id"]
+    assert _success("show", path) == {
+        "project": project,
+        "claims": [entries, visitors],
+        "objections": [challenge],
+    }
 
 
 def test_show_recovers_interrupted_append(tmp_path: Path) -> None:
@@ -260,19 +371,15 @@ def test_show_recovers_interrupted_append(tmp_path: Path) -> None:
             db.execute("PRAGMA schema_version")
         assert error.value.sqlite_errorcode == sqlite3.SQLITE_READONLY_ROLLBACK
 
-    refused = _run("show", path)
-    assert refused.returncode == 2
-    assert refused.stdout == b""
+    diagnostic = _refusal("show", path)
     assert journal.read_bytes() == before
-    assert b"--recover" in refused.stderr
-    assert b"Traceback" not in refused.stderr
+    assert b"--recover" in diagnostic
+    assert b"journal" in diagnostic
     assert _success("show", path, "--recover") == original
     assert _success("show", path) == original
 
     missing = tmp_path / "absent.sqlite3"
-    refused = _run("show", missing, "--recover")
-    assert refused.returncode == 2
-    assert refused.stdout == b""
+    _refusal("show", missing, "--recover")
     assert not missing.exists()
 
 
@@ -281,7 +388,8 @@ def test_escaped_duplicate_passage_key_preserves_history(tmp_path: Path) -> None
     Reject two different passages under the same decoded JSON field name.
 
     The second spelling uses a JSON Unicode escape. A dictionary fixture
-    would discard the duplicate before it reached the CLI. Neither passage
+    would discard the duplicate before it reached the CLI. Test both a
+    legacy single passage and a passage inside an array. Neither value
     may be selected silently or change the earlier claim and objection.
 
     Parameters
@@ -310,25 +418,27 @@ def test_escaped_duplicate_passage_key_preserves_history(tmp_path: Path) -> None
     objection = _success("object", path, {**_OBJECTION, "claim_id": claim["id"]})
     original = {"project": project, "claims": [claim], "objections": [objection]}
     assert _success("show", path) == original
-    ambiguous = (
-        rb'{"premise":"The room opened.","inference":"Entries were possible.",'
-        rb'"conclusion":"The room was available.","evidence":{"source":"Opening log",'
-        rb'"version":"1","locator":"Row 2","text":"Open","t\u0065xt":"Closed"}}'
+    passage = (
+        rb'{"source":"Opening log","version":"1","locator":"Row 2",'
+        rb'"text":"Open","t\u0065xt":"Closed"}'
     )
-    refused = _run("claim", path, ambiguous)
-    assert _success("show", path) == original
-    assert refused.returncode == 2
-    assert refused.stdout == b""
-    assert refused.stderr.strip()
-    assert b"Traceback" not in refused.stderr
+    for evidence in (passage, b"[" + passage + b"]"):
+        ambiguous = (
+            rb'{"premise":"The room opened.","inference":"Entries were possible.",'
+            rb'"conclusion":"The room was available.","evidence":' + evidence + b"}"
+        )
+        diagnostic = _refusal("claim", path, ambiguous)
+        assert b"Open" not in diagnostic and b"Closed" not in diagnostic
+        assert _success("show", path) == original
 
 
 def test_invalid_target_and_foreign_claim_preserve_history(tmp_path: Path) -> None:
     """
-    Refuse an invalid target and a valid claim ID from a different project.
+    Reject invalid targets, self-links and links across project boundaries.
 
     Both projects have the same name and identical claim text but distinct
-    objections. Each refusal must exit with status 2, no output record and
+    objections. Neither claim link can refer to the other project. A claim
+    cannot compete with itself. Each refusal must exit with status 2 and
     a diagnostic without a traceback. Both histories must retain their earlier
     objections. A valid challenge must then append to its claim's project.
 
@@ -397,13 +507,15 @@ def test_invalid_target_and_foreign_claim_preserve_history(tmp_path: Path) -> No
     assert _success("show", second) == separate
     challenge = {**_OBJECTION, "claim_id": claim["id"]}
 
-    invalid = {**challenge, "target": "evidence"}
-    for path, payload in ((first, invalid), (second, challenge)):
-        refused = _run("object", path, payload)
-        assert refused.returncode == 2
-        assert refused.stdout == b""
-        assert refused.stderr.strip()
-        assert b"Traceback" not in refused.stderr
+    for path, payload in (
+        (first, {**challenge, "target": "evidence"}),
+        (second, challenge),
+        (first, {**challenge, "counterclaim_id": claim["id"]}),
+        (first, {**challenge, "counterclaim_id": other["id"]}),
+    ):
+        diagnostic = _refusal("object", path, payload)
+        assert str(claim["id"]).encode() not in diagnostic
+        assert str(other["id"]).encode() not in diagnostic
         assert _success("show", first) == original
         assert _success("show", second) == separate
 

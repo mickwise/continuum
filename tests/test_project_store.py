@@ -17,15 +17,18 @@ Run ``python -B -m pytest -q tests/test_project_store.py`` from the repository
 root with the project's test dependencies.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 import sqlite3
+from threading import Barrier
 from uuid import UUID
 
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from continuum.project import store
+from continuum.app.bootstrap import open_project
+from continuum.app.errors import RecordConflict
 from continuum.project.models import Claim, History, Objection, Passage, Project
 
 
@@ -47,7 +50,7 @@ _FIRST = {
     "premise": "  The display read noon. ",
     "inference": " A reading implies movement.\n",
     "conclusion": " The clock ran. ",
-    "evidence": _LOG,
+    "evidence": (_LOG,),
 }
 _SECOND = {
     **_FIRST,
@@ -55,7 +58,7 @@ _SECOND = {
     "premise": "The dial was still.",
     "inference": "A still hand indicates a stopped clock.",
     "conclusion": "The clock stopped.",
-    "evidence": _NOTE,
+    "evidence": (_NOTE,),
 }
 _THIRD = {
     **_FIRST,
@@ -68,7 +71,7 @@ _CHALLENGE = {
     "claim_id": _FIRST["id"],
     "target": "premise",
     "reason": "  The operator recorded a motionless dial.\n",
-    "evidence": _NOTE,
+    "evidence": (_NOTE,),
 }
 _REPLY = {
     **_CHALLENGE,
@@ -76,7 +79,7 @@ _REPLY = {
     "claim_id": _SECOND["id"],
     "target": "inference",
     "reason": "One observation gives no duration.",
-    "evidence": _LOG,
+    "evidence": (_LOG,),
 }
 _LIMIT = {
     **_CHALLENGE,
@@ -105,14 +108,15 @@ def populated(tmp_path: Path) -> tuple[Path, History]:
     Raises
     ------
     AssertionError
-        An add operation unexpectedly returned a value.
+        A write failed to return the committed record.
     """
     path = tmp_path / "clock.sqlite3"
-    project = store.create(path, _NAME)
-    claim = Claim.model_validate(_FIRST)
-    objection = Objection.model_validate(_CHALLENGE)
-    assert store.add_claim(path, claim) is None
-    assert store.add_objection(path, objection) is None
+    with open_project(path) as service:
+        project = service.create(_NAME)
+        claim = Claim.model_validate(_FIRST)
+        objection = Objection.model_validate(_CHALLENGE)
+        assert service.add_claim(claim) == claim
+        assert service.add_objection(objection) == objection
     return path, History(project=project, claims=(claim,), objections=(objection,))
 
 
@@ -135,14 +139,15 @@ def test_reopen_preserves_order_and_exact_evidence(populated: tuple[Path, Histor
     Raises
     ------
     AssertionError
-        A write returned a value or either read changed a field or order.
+        A write or either read changed a field or order.
     """
     path, initial = populated
-    assert store.load(path) == initial
-    assert store.add_claim(path, Claim.model_validate(_SECOND)) is None
-    assert store.add_objection(path, Objection.model_validate(_REPLY)) is None
-    assert store.add_claim(path, Claim.model_validate(_THIRD)) is None
-    assert store.add_objection(path, Objection.model_validate(_LIMIT)) is None
+    with open_project(path) as service:
+        assert service.load() == initial
+        service.add_claim(Claim.model_validate(_SECOND))
+        service.add_objection(Objection.model_validate(_REPLY))
+        service.add_claim(Claim.model_validate(_THIRD))
+        service.add_objection(Objection.model_validate(_LIMIT))
 
     copy = path.with_name("reopened.sqlite3")
     with (
@@ -157,9 +162,10 @@ def test_reopen_preserves_order_and_exact_evidence(populated: tuple[Path, Histor
         "objections": (_CHALLENGE, _REPLY, _LIMIT),
     }
     for database in (copy, path):
-        history = store.load(database)
+        with open_project(database) as service:
+            history = service.load()
         assert isinstance(history, History)
-        assert history.model_dump() == expected
+        assert history.model_dump(exclude_none=True) == expected
 
 
 @pytest.mark.parametrize(
@@ -196,7 +202,7 @@ def test_frozen_closed_records(model: type[BaseModel], fields: dict[str, object]
         Validation changed a submitted value.
     """
     record = model.model_validate(fields)
-    assert record.model_dump() == fields
+    assert record.model_dump(exclude_none=True) == fields
     with pytest.raises(ValidationError):
         model.model_validate({**fields, "unrecognized": "value"})
     for key, value in fields.items():
@@ -285,22 +291,23 @@ def test_same_name_does_not_share_claims(populated: tuple[Path, History]) -> Non
     """
     path, first = populated
     other = path.with_name("other.sqlite3")
-    second = store.create(other, _NAME)
-    assert isinstance(second, Project)
-    assert second.name == first.project.name == _NAME
-    assert second.id != first.project.id
-    assert store.load(other) == History(project=second, claims=(), objections=())
-    claim = Claim.model_validate(_SECOND)
-    store.add_claim(other, claim)
-    foreign = Objection.model_validate(_LIMIT)
-    with pytest.raises(ValueError):
-        store.add_objection(other, foreign)
-    assert store.load(other) == History(project=second, claims=(claim,), objections=())
-    assert store.load(path) == first
-    local = Objection.model_validate(_REPLY)
-    store.add_objection(other, local)
-    assert store.load(other) == History(project=second, claims=(claim,), objections=(local,))
-    assert store.load(path) == first
+    with open_project(path) as service, open_project(other) as sibling:
+        second = sibling.create(_NAME)
+        assert isinstance(second, Project)
+        assert second.name == first.project.name == _NAME
+        assert second.id != first.project.id
+        assert sibling.load() == History(project=second, claims=(), objections=())
+        claim = Claim.model_validate(_SECOND)
+        sibling.add_claim(claim)
+        foreign = Objection.model_validate(_LIMIT)
+        with pytest.raises(ValueError):
+            sibling.add_objection(foreign)
+        assert sibling.load() == History(project=second, claims=(claim,), objections=())
+        assert service.load() == first
+        local = Objection.model_validate(_REPLY)
+        sibling.add_objection(local)
+        assert sibling.load() == History(project=second, claims=(claim,), objections=(local,))
+        assert service.load() == first
 
 
 def test_duplicate_ids_cannot_replace_history(populated: tuple[Path, History]) -> None:
@@ -325,21 +332,22 @@ def test_duplicate_ids_cannot_replace_history(populated: tuple[Path, History]) -
     """
     path, initial = populated
     target = Claim.model_validate(_SECOND)
-    store.add_claim(path, target)
-    expected = History(
-        project=initial.project,
-        claims=(*initial.claims, target),
-        objections=initial.objections,
-    )
-    for previous in (initial.project, initial.claims[0], initial.objections[0]):
-        claim = Claim.model_validate({**_THIRD, "id": previous.id})
-        objection = Objection.model_validate({**_REPLY, "id": previous.id})
-        with pytest.raises(ValueError):
-            store.add_claim(path, claim)
-        assert store.load(path) == expected
-        with pytest.raises(ValueError):
-            store.add_objection(path, objection)
-        assert store.load(path) == expected
+    with open_project(path) as service:
+        service.add_claim(target)
+        expected = History(
+            project=initial.project,
+            claims=(*initial.claims, target),
+            objections=initial.objections,
+        )
+        for previous in (initial.project, initial.claims[0], initial.objections[0]):
+            claim = Claim.model_validate({**_THIRD, "id": previous.id})
+            objection = Objection.model_validate({**_REPLY, "id": previous.id})
+            with pytest.raises(ValueError):
+                service.add_claim(claim)
+            assert service.load() == expected
+            with pytest.raises(ValueError):
+                service.add_objection(objection)
+            assert service.load() == expected
 
 
 def test_only_local_claim_ids_can_be_addressed(populated: tuple[Path, History]) -> None:
@@ -363,18 +371,19 @@ def test_only_local_claim_ids_can_be_addressed(populated: tuple[Path, History]) 
         A refused reference affected the original history or valid retry.
     """
     path, expected = populated
-    for key in (UUID(int=99, version=4), expected.project.id, expected.objections[0].id):
-        objection = Objection.model_validate({**_LIMIT, "claim_id": key})
-        with pytest.raises(ValueError):
-            store.add_objection(path, objection)
-        assert store.load(path) == expected
-    accepted = Objection.model_validate(_LIMIT)
-    store.add_objection(path, accepted)
-    assert store.load(path) == History(
-        project=expected.project,
-        claims=expected.claims,
-        objections=(*expected.objections, accepted),
-    )
+    with open_project(path) as service:
+        for key in (UUID(int=99, version=4), expected.project.id, expected.objections[0].id):
+            objection = Objection.model_validate({**_LIMIT, "claim_id": key})
+            with pytest.raises(ValueError):
+                service.add_objection(objection)
+            assert service.load() == expected
+        accepted = Objection.model_validate(_LIMIT)
+        service.add_objection(accepted)
+        assert service.load() == History(
+            project=expected.project,
+            claims=expected.claims,
+            objections=(*expected.objections, accepted),
+        )
 
 
 def test_store_revalidates_unchecked_copies(populated: tuple[Path, History]) -> None:
@@ -402,15 +411,16 @@ def test_store_revalidates_unchecked_copies(populated: tuple[Path, History]) -> 
     """
     path, expected = populated
     claim = Claim.model_validate(_SECOND)
-    blank = claim.evidence.model_copy(update={"text": " "})
+    blank = claim.evidence[0].model_copy(update={"text": " "})
     malformed = claim.model_copy(update={"evidence": blank})
     objection = Objection.model_validate(_LIMIT).model_copy(update={"target": "evidence"})
-    with pytest.raises(ValueError):
-        store.add_claim(path, malformed)
-    assert store.load(path) == expected
-    with pytest.raises(ValueError):
-        store.add_objection(path, objection)
-    assert store.load(path) == expected
+    with open_project(path) as service:
+        with pytest.raises(ValueError):
+            service.add_claim(malformed)
+        assert service.load() == expected
+        with pytest.raises(ValueError):
+            service.add_objection(objection)
+        assert service.load() == expected
 
 
 def test_create_preserves_existing_files(populated: tuple[Path, History]) -> None:
@@ -436,17 +446,20 @@ def test_create_preserves_existing_files(populated: tuple[Path, History]) -> Non
     """
     path, expected = populated
     unused = path.with_name("unused")
-    with pytest.raises(ValueError):
-        store.create(unused, " \t")
+    with open_project(unused) as service:
+        with pytest.raises(ValueError):
+            service.create(" \t")
     assert not unused.exists()
-    with pytest.raises(FileExistsError):
-        store.create(path, "Replacement")
-    assert store.load(path) == expected
+    with open_project(path) as service:
+        with pytest.raises(FileExistsError):
+            service.create("Replacement")
+        assert service.load() == expected
     for name, content in (("empty", b""), ("notes", b"keep this note\n")):
         existing = path.with_name(name)
         existing.write_bytes(content)
-        with pytest.raises(FileExistsError):
-            store.create(existing, "Replacement")
+        with open_project(existing) as service:
+            with pytest.raises(FileExistsError):
+                service.create("Replacement")
         assert existing.read_bytes() == content
 
 
@@ -473,15 +486,16 @@ def test_absent_files_stay_absent(tmp_path: Path) -> None:
     path = tmp_path / "absent.sqlite3"
     claim = Claim.model_validate(_FIRST)
     objection = Objection.model_validate(_CHALLENGE)
-    with pytest.raises(ValueError):
-        store.load(path)
-    assert not path.exists()
-    with pytest.raises(ValueError):
-        store.add_claim(path, claim)
-    assert not path.exists()
-    with pytest.raises(ValueError):
-        store.add_objection(path, objection)
-    assert not path.exists()
+    with open_project(path) as service:
+        with pytest.raises(ValueError):
+            service.load()
+        assert not path.exists()
+        with pytest.raises(ValueError):
+            service.add_claim(claim)
+        assert not path.exists()
+        with pytest.raises(ValueError):
+            service.add_objection(objection)
+        assert not path.exists()
 
 
 @pytest.mark.parametrize("future", [False, True], ids=["foreign", "future"])
@@ -512,20 +526,73 @@ def test_unsupported_sqlite_format_remains_untouched(tmp_path: Path, future: boo
     claim = Claim.model_validate(_SECOND)
     objection = Objection.model_validate(_CHALLENGE)
     if future:
-        store.create(path, _NAME)
-        store.add_claim(path, Claim.model_validate(_FIRST))
+        with open_project(path) as service:
+            service.create(_NAME)
+            service.add_claim(Claim.model_validate(_FIRST))
     with closing(sqlite3.connect(path)) as database:
         if future:
             database.execute("PRAGMA user_version = 2147483647")
         else:
             database.execute("CREATE TABLE clock_readings (value TEXT)")
     original = path.read_bytes()
-    with pytest.raises(ValueError):
-        store.load(path)
-    assert path.read_bytes() == original
-    with pytest.raises(ValueError):
-        store.add_claim(path, claim)
-    assert path.read_bytes() == original
-    with pytest.raises(ValueError):
-        store.add_objection(path, objection)
-    assert path.read_bytes() == original
+    with open_project(path) as service:
+        with pytest.raises(ValueError):
+            service.load()
+        assert path.read_bytes() == original
+        with pytest.raises(ValueError):
+            service.add_claim(claim)
+        assert path.read_bytes() == original
+        with pytest.raises(ValueError):
+            service.add_objection(objection)
+        assert path.read_bytes() == original
+
+
+def test_competing_writers_share_one_id_namespace(tmp_path: Path) -> None:
+    """
+    Commit one of two competing records even across different tables.
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Fresh directory shared by concurrent service calls.
+
+    Returns
+    -------
+    None
+        A cold read verifies the winner and the original claim.
+
+    Raises
+    ------
+    AssertionError
+        More or fewer than one writer committed, or prior data changed.
+    """
+    path = tmp_path / "race.sqlite3"
+    first = Claim.model_validate(_FIRST)
+    claim = Claim.model_validate(_SECOND)
+    objection = Objection.model_validate({**_CHALLENGE, "id": claim.id})
+    ready = Barrier(2, timeout=10)
+
+    def append(record: Claim | Objection) -> bool:
+        """Race a claim or objection against another use of its identifier."""
+        ready.wait()
+        try:
+            if isinstance(record, Claim):
+                service.add_claim(record)
+            else:
+                service.add_objection(record)
+        except RecordConflict:
+            return False
+        return True
+
+    with open_project(path) as service:
+        project = service.create(_NAME)
+        service.add_claim(first)
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            won, challenged = workers.map(append, (claim, objection))
+    assert won != challenged
+    with open_project(path) as reopened:
+        assert reopened.load() == History(
+            project=project,
+            claims=(first, claim) if won else (first,),
+            objections=(objection,) if challenged else (),
+        )
