@@ -4,9 +4,30 @@ Follow a [project](../continuum/libs/projects/README.md) from [project routes](.
 
 ## Organize the application by feature
 
-Keep only the package initializer, [authentication](../continuum/app/auth.py) and [application lifecycle](../continuum/app/bootstrap.py) directly under `continuum/app`. Put each resource in a plural package such as `app/projects/`. Place its routes, CLI, transport, input parsing, [errors](../continuum/app/projects/errors.py), service and database together. The package exports the service and its context manager for Python clients. A new feature can add its own router without inheriting another feature's error policy.
+Keep only the package initializer, [authentication](../continuum/app/auth.py) and [application lifecycle](../continuum/app/bootstrap.py) directly under `continuum/app`. Put each resource in a plural package such as `app/projects/`. Keep its routes, CLI, transport, input parsing, [errors](../continuum/app/projects/errors.py), service, table definitions and queries together. Add only the files the feature needs. The package exports the service and its context manager for Python clients. A new feature can add its own router without inheriting another feature's error policy.
 
-Put reusable code in `continuum/libs/<feature>/` and use the same plural feature name on both sides. Imports flow from the application to the library. The [project records](../continuum/libs/projects/models.py) validate a detached history with Pydantic alone. They import neither FastAPI nor SQLAlchemy. The [launcher](../continuum/app/projects/__main__.py) for `python -m continuum.app.projects` belongs to the application alongside the CLI. Only extract shared behavior when there are real consumers with the same contract.
+Put reusable code in `continuum/libs/<feature>/` and use matching names where a feature has a corresponding domain library. Reusable methods can serve many features. For example, AFML methods belong inside a single statistics library. See [research tools](development/research-tools.md). Imports flow from the application to the library. The [project records](../continuum/libs/projects/models.py) validate a detached history with Pydantic alone. They import neither FastAPI nor SQLAlchemy. The [launcher](../continuum/app/projects/__main__.py) for `python -m continuum.app.projects` belongs to the application alongside the CLI. Only extract shared behavior when there are real consumers with the same contract.
+
+## One workspace, one database owner
+
+**Current file format.** The [project engine module](../continuum/app/projects/db/engine.py) provides read-only and write access to the same SQLite file. The [schema](../continuum/app/projects/db/schema.py) restricts that file to one project. The [operator guide](project-operations.md) describes the supported clients. This implementation does not yet provide a shared workspace.
+
+**Target for a second persistent feature.** Move the existing database lifetime into `app/db/`. Bootstrap creates the owner once for the configured workspace. Share one metadata registry and one ordered migration history. Add each feature's tables and repository to that feature. No per-feature engine factories. The [persistence guide](development/persistence.md) defines scopes, compatibility and migration tests.
+
+```text
+continuum/
+  app/
+    bootstrap.py          construct the app, configure resources, register routers
+    auth.py               shared access checks
+    db/                   database lifetime, metadata, migrations
+    projects/             service, errors, routes, CLI, db/schema and db/repository
+    experiments/          study policy, run records and their queries
+  libs/
+    projects/             portable records and validation
+    statistics/           estimators, checks and AFML methods
+```
+
+Choose the owner by what can change independently. A new estimator belongs in the library. A rule about when a result may advance belongs in the service. A SQL constraint belongs with its tables. A response code belongs in the adapter. The [interface guide](development/interfaces.md) follows one request across these boundaries. Use [verification](development/verification.md) to check each public path.
 
 ## Trace a user action first
 

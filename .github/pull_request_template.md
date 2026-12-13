@@ -1,10 +1,10 @@
 <What changes for the reader, and why? One sentence.>
 
-**Design** · <Who owns this behavior, what was reused or removed, and where does the operation commit or roll back? Omit when inapplicable.>
+**Design** · <Trace one action to its owner. What was reused or removed? Where does it commit or roll back, if applicable?>
 
 **Documentation** · <List each updated document and the change, or explain why no update is needed.>
 
-**Checks** · <Tests and evaluations run → results. Explain any important omission.>
+**Checks** · <Give the real entry point, expected success, refusal and observed results. Include reopen for writes. Explain skips.>
 
 **Statistical guarantee** · <Target, bound or interval, assumptions and scope. If none, say why.>
 

@@ -78,4 +78,4 @@ flowchart TD
 
 Keep research records, project settings and drafts private.
 
-[Contributor and agent instructions](AGENTS.md) · [Evidence contract](docs/evidence.md)
+[Contributor and agent instructions](AGENTS.md) · [Architecture and design decisions](docs/architecture.md) · [Evidence contract](docs/evidence.md)
