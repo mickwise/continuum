@@ -1,6 +1,6 @@
 """
-Store one project in a SQLite file using SQLAlchemy Core.
+Store projects within an application workspace.
 
-The engine module owns connection lifetimes. Repository functions borrow
-one transaction and use the tables and migrations declared in schema.
+The schema registers this feature's tables. Repository functions receive
+the session already opened by the calling service.
 """

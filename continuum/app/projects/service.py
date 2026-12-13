@@ -11,22 +11,24 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 from continuum.libs.projects.models import Claim, History, Objection, Project
 
+from ..db import Database, database
+from ..db.schema import upgrade_standalone
 from .db import repository
-from .db.engine import Database, database
 
 
 @dataclass(frozen=True)
 class ProjectService:
     """
-    Coordinate the operations available on one local project.
+    Coordinate the operations available in one workspace.
 
     Parameters
     ----------
     database : Database
-        Application-owned connection source for the selected project.
+        Application-owned connection source for the workspace.
 
     Attributes
     ----------
@@ -48,7 +50,7 @@ class ProjectService:
         Returns
         -------
         Project
-            Newly assigned identity and original name.
+            First project in the newly published workspace.
 
         Raises
         ------
@@ -60,16 +62,59 @@ class ProjectService:
             Publication or cleanup failed. Inspect the path before retrying.
         """
         project = Project(name=name)
-        with self.database.provision() as connection:
-            repository.initialize(connection, project)
+        with self.database.provision() as session:
+            repository.insert_project(session, project)
         return project
 
-    def load(self, *, recover: bool = False) -> History:
+    def add_project(self, name: str) -> Project:
+        """
+        Add a project to an existing workspace without replacing a file.
+
+        Parameters
+        ----------
+        name : str
+            Nonblank display name. A name need not be unique.
+
+        Returns
+        -------
+        Project
+            The newly committed identity and name.
+
+        Raises
+        ------
+        ValueError
+            Invalid name, unsupported file or failed commit.
+        """
+        project = Project(name=name)
+        with self.database.transaction(write=True) as session:
+            repository.insert_project(session, project)
+        return project
+
+    def list_projects(self) -> tuple[Project, ...]:
+        """
+        List all saved projects in one read-only snapshot.
+
+        Returns
+        -------
+        tuple of Project
+            Stable IDs and titles in creation order.
+
+        Raises
+        ------
+        ValueError
+            The workspace cannot be read or validated.
+        """
+        with self.database.transaction() as session:
+            return repository.projects(session)
+
+    def load(self, *, project_id: UUID | None = None, recover: bool = False) -> History:
         """
         Read a consistent snapshot and validate every saved relationship.
 
         Parameters
         ----------
+        project_id : uuid.UUID, optional
+            Select by UUID. Omit only when one project exists.
         recover : bool, optional
             False opens a read-only snapshot. Explicit True allows SQLite
             to roll back interrupted work before validating the file.
@@ -88,10 +133,10 @@ class ProjectService:
         """
         if not isinstance(recover, bool):
             raise ValueError("Recovery requires an explicit boolean")
-        with self.database.transaction(write=recover) as connection:
-            return repository.load(connection)
+        with self.database.transaction(write=recover) as session:
+            return repository.load(session, project_id)
 
-    def add_claim(self, claim: Claim) -> Claim:
+    def add_claim(self, claim: Claim, *, project_id: UUID | None = None) -> Claim:
         """
         Record a claim and all its passages in one commit.
 
@@ -99,6 +144,8 @@ class ProjectService:
         ----------
         claim : Claim
             Claim with an unused project-local identity.
+        project_id : uuid.UUID, optional
+            Select by UUID. Omit only when one project exists.
 
         Returns
         -------
@@ -111,12 +158,9 @@ class ProjectService:
             Invalid record, identity conflict or persistence failure.
             A failed append leaves no partial record.
         """
-        saved = Claim.model_validate(claim)
-        with self.database.transaction(write=True) as connection:
-            repository.append(connection, saved)
-        return saved
+        return self._append(Claim.model_validate(claim), project_id)
 
-    def add_objection(self, objection: Objection) -> Objection:
+    def add_objection(self, objection: Objection, *, project_id: UUID | None = None) -> Objection:
         """
         Add a challenge without modifying either cited claim.
 
@@ -124,6 +168,8 @@ class ProjectService:
         ----------
         objection : Objection
             Challenge to a saved claim, optionally citing another claim.
+        project_id : uuid.UUID, optional
+            Select by UUID. Omit only when one project exists.
 
         Returns
         -------
@@ -136,16 +182,42 @@ class ProjectService:
             Invalid record, unknown claim, identity conflict or storage
             failure. The evidence and both links roll back together.
         """
-        saved = Objection.model_validate(objection)
-        with self.database.transaction(write=True) as connection:
-            repository.append(connection, saved)
-        return saved
+        return self._append(Objection.model_validate(objection), project_id)
+
+    def _append[T: (Claim, Objection)](self, record: T, project_id: UUID | None) -> T:
+        """
+        Validate the old history before its first upgrade and commit one append.
+
+        Parameters
+        ----------
+        record : Claim or Objection
+            Validated record with its own ordered evidence.
+        project_id : uuid.UUID or None
+            Explicit selection or None for a single project.
+
+        Returns
+        -------
+        Claim or Objection
+            The original validated value after a successful commit.
+
+        Raises
+        ------
+        ValueError
+            The selection, existing version 1 history, upgrade or append
+            failed. The schema and all data changes roll back together.
+        """
+        with self.database.transaction(write=True) as session:
+            if session.version == 1:
+                repository.load(session, project_id)
+                upgrade_standalone(session)
+            repository.append(session, record, project_id)
+        return record
 
 
 @contextmanager
 def open_project(path: Path) -> Iterator[ProjectService]:
     """
-    Bind the project service to a host-selected path.
+    Bind the CLI or Python service to one host-selected workspace.
 
     Parameters
     ----------

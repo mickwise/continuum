@@ -26,9 +26,11 @@ from uuid import UUID
 
 import pytest
 
+from continuum.app.db.errors import InvalidDatabase
 from continuum.app.projects import open_project
-from continuum.app.projects.errors import InvalidProject, RecordConflict, UnknownClaim
+from continuum.app.projects.errors import LegacyProject, RecordConflict, UnknownClaim
 from continuum.libs.projects.models import Claim, History, Objection, Passage, Project
+from tests.project_support import successful_cli
 
 
 _V1_SCHEMA = (
@@ -176,6 +178,9 @@ def test_inspection_preserves_old_file(legacy: Path) -> None:
         assert service.load() == _ORIGINAL
         assert legacy.read_bytes() == before
         assert service.load(recover=True) == _ORIGINAL
+        assert service.list_projects() == (_ORIGINAL.project,)
+        with pytest.raises(LegacyProject):
+            service.add_project("Another")
     assert legacy.read_bytes() == before
 
 
@@ -238,6 +243,7 @@ def test_first_append_persists_relation_and_passages(legacy: Path) -> None:
     None
         Require a committed v2 file, an intact SQLite relation, old fields
         in original order and both new passages in submitted order.
+        A later version 2 append must survive a fresh CLI read.
 
     Raises
     ------
@@ -245,6 +251,8 @@ def test_first_append_persists_relation_and_passages(legacy: Path) -> None:
         The result, version, relation or reopened history was incorrect.
     sqlite3.Error
         The independent read-only check failed.
+    OSError, ValueError
+        The CLI or application could not reopen the upgraded fixture.
     """
     with open_project(legacy) as service:
         assert service.add_objection(_LINK) == _LINK
@@ -253,12 +261,24 @@ def test_first_append_persists_relation_and_passages(legacy: Path) -> None:
         assert db.execute("PRAGMA application_id").fetchone() == (1129598288,)
         assert db.execute("SELECT count(*) FROM objection_counterclaim").fetchone() == (1,)
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert db.execute("SELECT evidence FROM objection WHERE ordinal = 1").fetchone() == (
+            _V1_PASSAGE,
+        )
     with open_project(legacy) as reopened:
-        assert reopened.load() == History(
+        with pytest.raises(LegacyProject):
+            reopened.add_project("Another")
+        expected = History(
             project=_ORIGINAL.project,
             claims=(_FIRST, _SECOND),
             objections=(_PRIOR, _LINK),
         )
+        assert reopened.load(project_id=_ORIGINAL.project.id) == expected
+        later = _SECOND.model_copy(update={"id": UUID(int=66)})
+        reopened.add_claim(later)
+    assert successful_cli("show", legacy) == {
+        **expected.model_dump(mode="json"),
+        "claims": [item.model_dump(mode="json") for item in (_FIRST, _SECOND, later)],
+    }
 
 
 def test_incomplete_legacy_schema_cannot_upgrade(legacy: Path) -> None:
@@ -287,8 +307,40 @@ def test_incomplete_legacy_schema_cannot_upgrade(legacy: Path) -> None:
         db.execute("DROP INDEX ix_objection_claim_id")
     before = legacy.read_bytes()
     with open_project(legacy) as service:
-        with pytest.raises(InvalidProject):
+        with pytest.raises(InvalidDatabase):
             service.load()
-        with pytest.raises(InvalidProject):
+        with pytest.raises(InvalidDatabase):
+            service.add_objection(_LINK)
+    assert legacy.read_bytes() == before
+
+
+def test_invalid_legacy_evidence_blocks_upgrade(legacy: Path) -> None:
+    """
+    Refuse to upgrade a file whose existing citation cannot be read.
+
+    Parameters
+    ----------
+    legacy : pathlib.Path
+        Disposable version 1 file with a structurally valid schema.
+
+    Returns
+    -------
+    None
+        The failed append leaves the format and prior data byte-identical.
+
+    Raises
+    ------
+    AssertionError
+        An unreadable history is upgraded or the objection is saved.
+    sqlite3.Error, OSError
+        The damaged fixture could not be prepared or inspected.
+    """
+    with closing(sqlite3.connect(legacy)) as db, db:
+        db.execute("UPDATE claim SET evidence = '[]' WHERE ordinal = 1")
+    before = legacy.read_bytes()
+    with open_project(legacy) as service:
+        with pytest.raises(InvalidDatabase):
+            service.load()
+        with pytest.raises(InvalidDatabase):
             service.add_objection(_LINK)
     assert legacy.read_bytes() == before

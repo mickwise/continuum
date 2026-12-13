@@ -6,11 +6,11 @@ Use the [project operation](../project-operations.md) as the current example. De
 
 | Step | Owner | What to check |
 |---|---|---|
-| Host starts | [Bootstrap](../../continuum/app/bootstrap.py) and [authentication](../../continuum/app/auth.py) | The host supplies the file and access policy. Startup registers resources. It creates no project. |
+| Host starts | [Bootstrap](../../continuum/app/bootstrap.py) and [authentication](../../continuum/app/auth.py) | The host supplies the workspace path and access policy. Startup opens the shared database owner. It creates no project. |
 | Submit | [Route](../../continuum/app/projects/routes.py) or [CLI](../../continuum/app/projects/cli.py) | Accept transport values, call one named operation and present a typed result. No SQL or scientific decisions. |
 | Decode | [Transport](../../continuum/app/projects/transport.py) and [payloads](../../continuum/app/projects/payloads.py) | Use one validation path. Reject repeated JSON keys before decoding discards them. Keep ordered evidence and exact text. |
 | Decide | [Service](../../continuum/app/projects/service.py) | Apply the rules for one action inside its [transaction](persistence.md). Return typed values or an actionable feature error. |
-| Persist | [Repository](../../continuum/app/projects/db/repository.py) | Resolve the target and optional distinct counterclaim in the allowed scope. Store the objection and its passages together. |
+| Persist | [Repository](../../continuum/app/projects/db/repository.py) | Resolve the target and optional distinct counterclaim in the selected project, using the same borrowed session. Store the objection and its passages together. |
 | Recover | Client | Keep unsaved text on refusal. Distinguish invalid input, conflict, an uncertain write and explicit recovery. Reopen before retrying an uncertain write. |
 
 Test the same body through both clients. Show the original and later evidence, including repeated passages. Change just the target ID and prove no additional objection exists. Never include private record contents in logs or diagnostics.

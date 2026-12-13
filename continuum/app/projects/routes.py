@@ -6,6 +6,7 @@ in its thread pool. Each service call owns one transaction.
 """
 
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
@@ -13,10 +14,10 @@ from pydantic import BaseModel, ConfigDict
 from continuum.libs.projects.models import Claim, History, Objection, Project
 
 from .service import ProjectService
-from .transport import json_body, project_service
+from .transport import json_body, project_selection, project_service
 
 
-router = APIRouter(prefix="/project")
+router = APIRouter()
 
 
 class NewProject(BaseModel):
@@ -39,17 +40,69 @@ class NewProject(BaseModel):
 
 
 Service = Annotated[ProjectService, Depends(project_service, scope="function")]
+Selection = Annotated[UUID | None, Depends(project_selection)]
+ProjectName = Annotated[NewProject, Depends(json_body(NewProject))]
 
 
-@router.get("")
-def show(service: Service) -> History:
+@router.get("/projects")
+def list_projects(service: Service) -> tuple[Project, ...]:
+    """
+    List the available identities and display names.
+
+    Parameters
+    ----------
+    service : ProjectService
+        Host-configured workspace service.
+
+    Returns
+    -------
+    tuple of Project
+        Headers in creation order.
+
+    Raises
+    ------
+    ValueError
+        The workspace is missing, invalid or unavailable.
+    """
+    return service.list_projects()
+
+
+@router.post("/projects", status_code=201)
+def add_project(service: Service, record: ProjectName) -> Project:
+    """
+    Add a project to an existing workspace.
+
+    Parameters
+    ----------
+    service : ProjectService
+        Host-configured workspace service.
+    record : NewProject
+        Requested name.
+
+    Returns
+    -------
+    Project
+        Newly committed header.
+
+    Raises
+    ------
+    ValueError
+        Invalid name or incompatible workspace.
+    """
+    return service.add_project(record.name)
+
+
+@router.get("/project")
+def show(service: Service, project_id: Selection) -> History:
     """
     Read the committed project in a single snapshot.
 
     Parameters
     ----------
     service : ProjectService
-        Host-selected project.
+        Host-configured workspace service.
+    project_id : uuid.UUID or None
+        Select one project or require a single saved header.
 
     Returns
     -------
@@ -58,21 +111,21 @@ def show(service: Service) -> History:
 
     Raises
     ------
-    ProjectError
+    ValueError
         The project cannot be inspected without operator intervention.
     """
-    return service.load()
+    return service.load(project_id=project_id)
 
 
-@router.post("", status_code=201)
-def create(service: Service, record: Annotated[NewProject, Depends(json_body(NewProject))]) -> Project:
+@router.post("/project", status_code=201)
+def create(service: Service, record: ProjectName) -> Project:
     """
     Create a project at the configured location.
 
     Parameters
     ----------
     service : ProjectService
-        Host-selected project.
+        Host-configured workspace service.
     record : NewProject
         Validated request.
 
@@ -83,23 +136,27 @@ def create(service: Service, record: Annotated[NewProject, Depends(json_body(New
 
     Raises
     ------
-    ValueError, OSError, ProjectError
+    ValueError, OSError
         Invalid name, occupied path or storage failure.
     """
     return service.create(record.name)
 
 
-@router.post("/claims", status_code=201)
-def add_claim(service: Service, record: Annotated[Claim, Depends(json_body(Claim))]) -> Claim:
+@router.post("/project/claims", status_code=201)
+def add_claim(
+    service: Service, record: Annotated[Claim, Depends(json_body(Claim))], project_id: Selection
+) -> Claim:
     """
     Save a claim with its ordered evidence.
 
     Parameters
     ----------
     service : ProjectService
-        Host-selected project.
+        Host-configured workspace service.
     record : Claim
         Validated request.
+    project_id : uuid.UUID or None
+        Select one project or require a single saved header.
 
     Returns
     -------
@@ -108,23 +165,27 @@ def add_claim(service: Service, record: Annotated[Claim, Depends(json_body(Claim
 
     Raises
     ------
-    ProjectError
+    ValueError
         The operation conflicts with saved history or storage is unavailable.
     """
-    return service.add_claim(record)
+    return service.add_claim(record, project_id=project_id)
 
 
-@router.post("/objections", status_code=201)
-def add_objection(service: Service, record: Annotated[Objection, Depends(json_body(Objection))]) -> Objection:
+@router.post("/project/objections", status_code=201)
+def add_objection(
+    service: Service, record: Annotated[Objection, Depends(json_body(Objection))], project_id: Selection
+) -> Objection:
     """
     Record a challenge to a saved claim.
 
     Parameters
     ----------
     service : ProjectService
-        Host-selected project.
+        Host-configured workspace service.
     record : Objection
         Validated request.
+    project_id : uuid.UUID or None
+        Select one project or require a single saved header.
 
     Returns
     -------
@@ -133,7 +194,7 @@ def add_objection(service: Service, record: Annotated[Objection, Depends(json_bo
 
     Raises
     ------
-    ProjectError
+    ValueError
         The operation conflicts with saved history or storage is unavailable.
     """
-    return service.add_objection(record)
+    return service.add_objection(record, project_id=project_id)

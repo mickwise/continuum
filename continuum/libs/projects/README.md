@@ -1,6 +1,6 @@
 # Keep a research project
 
-A project keeps claims and the objections that follow them in one private SQLite file. Choose a new file for each project. Two projects can share a name.
+A private SQLite workspace can hold several projects. Each project keeps its own claims, passages and objections. Two projects can share a name. Use the project list to find the right ID.
 
 ## Follow an argument
 
@@ -12,7 +12,7 @@ Reopen the project to see the original argument alongside the challenge. You dec
 
 ## Use your project
 
-Follow the [installation and operating instructions](../../../docs/project-operations.md). The command line and HTTP application share the same project. Your local host supplies access to the HTTP application. Keep the file and its backups private. Save only passages you have permission to retain.
+Follow the [installation and operating instructions](../../../docs/project-operations.md). The command line and HTTP application share the same workspace. Your local host supplies access to the HTTP application. Keep the file and its backups private. Save only passages you have permission to retain.
 
 ## Recover an interrupted write
 

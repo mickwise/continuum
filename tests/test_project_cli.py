@@ -217,8 +217,8 @@ def test_show_recovers_interrupted_append(tmp_path: Path) -> None:
         db.execute("PRAGMA cache_spill=ON")
         db.execute("BEGIN IMMEDIATE")
         db.execute(
-            "INSERT INTO claim (id, premise, inference, conclusion, evidence) "
-            "SELECT ?, ?, inference, conclusion, evidence FROM claim",
+            "INSERT INTO claim (project_id, id, premise, inference, conclusion, evidence) "
+            "SELECT project_id, ?, ?, inference, conclusion, evidence FROM claim",
             (uuid.uuid4().hex, "x" * 1_048_576),
         )
         os._exit(0)

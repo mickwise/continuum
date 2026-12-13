@@ -1,7 +1,7 @@
 """
-Create, update or inspect one local research project from the command line.
+Create, update or inspect local research projects from the command line.
 
-Run ``python -m continuum.app.projects --help`` for the four commands. A successful
+Run ``python -m continuum.app.projects --help`` for the commands. A successful
 command writes one JSON document to standard output. Invalid arguments,
 records and project files produce a diagnostic on standard error and exit
 status 2. Diagnostics omit submitted values and paths. Only application
@@ -21,13 +21,16 @@ True
 """
 
 import argparse
+import json
 from pathlib import Path
+from uuid import UUID
 
 from pydantic import ValidationError
 
 from continuum.libs.projects.models import Claim, History, Objection, Project
 
-from .errors import ProjectError, RecoveryRequired
+from ..db.errors import DatabaseError, RecoveryRequired
+from .errors import ProjectError
 from .payloads import parse_record
 from .service import open_project
 
@@ -48,7 +51,7 @@ def _parser() -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser(
         prog="python -m continuum.app.projects",
-        description="Record claims and objections in a local SQLite project. "
+        description="Record claims and objections in a local SQLite workspace. "
         "Each command prints one JSON document.",
         allow_abbrev=False,
         exit_on_error=False,
@@ -56,6 +59,8 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     for name, description in (
         ("create", "Create a new project without replacing an existing file."),
+        ("add-project", "Add a project to an existing workspace."),
+        ("list", "List saved project IDs and names in creation order."),
         ("claim", "Add a claim with one or more supporting passages."),
         ("object", "Challenge the premise, inference or conclusion of a saved claim."),
         ("show", "Show the project, claims and objections."),
@@ -67,10 +72,17 @@ def _parser() -> argparse.ArgumentParser:
             allow_abbrev=False,
             exit_on_error=False,
         )
-        command.add_argument("path", type=Path, metavar="PATH", help="SQLite project file")
-        if name == "create":
+        command.add_argument("path", type=Path, metavar="PATH", help="SQLite workspace file")
+        if name == "list":
+            continue
+        if name in ("create", "add-project"):
             command.add_argument("name", metavar="NAME", help="Nonblank project name")
-        elif name == "show":
+            continue
+        command.add_argument(
+            "--project", type=UUID, action="append", metavar="UUID",
+            help="Select by project ID. Required when more than one project is saved.",
+        )
+        if name == "show":
             command.add_argument(
                 "--recover",
                 action="store_true",
@@ -159,7 +171,7 @@ def main() -> None:
     Returns
     -------
     None
-        Writes one project, claim, objection or history as JSON followed
+        Writes a project, project list, claim, objection or history as JSON followed
         by a newline on standard output.
 
     Raises
@@ -171,29 +183,37 @@ def main() -> None:
         If the output stream cannot accept the response.
     """
     parser = _parser()
-    result: Project | Claim | Objection | History
+    result: Project | tuple[Project, ...] | Claim | Objection | History
     try:
         args = parser.parse_args()
+        selection = getattr(args, "project", None) or []
+        if len(selection) > 1:
+            parser.error("Supply only one project ID.")
+        project_id = selection[0] if selection else None
         with open_project(args.path) as service:
             if args.command == "create":
                 result = service.create(args.name)
+            elif args.command == "add-project":
+                result = service.add_project(args.name)
+            elif args.command == "list":
+                result = service.list_projects()
             elif args.command == "show":
-                result = service.load(recover=args.recover)
+                result = service.load(project_id=project_id, recover=args.recover)
             else:
                 raw = args.json_file.read_bytes()
                 if args.command == "claim":
-                    result = service.add_claim(parse_record(raw, Claim))
+                    result = service.add_claim(parse_record(raw, Claim), project_id=project_id)
                 else:
-                    result = service.add_objection(parse_record(raw, Objection))
+                    result = service.add_objection(parse_record(raw, Objection), project_id=project_id)
     except argparse.ArgumentError:
         parser.error("Invalid arguments. Use --help to see the available commands.")
     except RecoveryRequired:
         parser.error(
             "SQLite needs to roll back an interrupted write. Keep the project and its "
             "journal together. Run 'python -m continuum.app.projects show PATH --recover' "
-            "with write access."
+            "with write access. Add --project UUID for a shared workspace."
         )
-    except ProjectError as error:
+    except (DatabaseError, ProjectError) as error:
         parser.error(str(error))
     except ValidationError as error:
         parser.error(_validation_message(error))
@@ -204,4 +224,7 @@ def main() -> None:
     except OSError:
         parser.error("Cannot access a file. Check the paths and permissions.")
 
-    print(result.model_dump_json(ensure_ascii=True))
+    if isinstance(result, tuple):
+        print(json.dumps([project.model_dump(mode="json") for project in result]))
+    else:
+        print(result.model_dump_json(ensure_ascii=True))

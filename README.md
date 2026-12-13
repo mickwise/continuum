@@ -4,7 +4,7 @@ Continuum is a research workspace in development. Its goal is to let a reader tr
 
 ## What works today
 
-**[Keep a local research project](continuum/libs/projects/README.md)** with cited claims and later objections. Preserve each passage in order, challenge an inference and link a competing claim. The command line and the local FastAPI application share one SQLite project. HTTP requests require a host-issued token. The [operator guide](docs/project-operations.md) covers installation, commands and API access.
+**[Keep research projects in one local workspace](continuum/libs/projects/README.md)** with cited claims and later objections. Preserve each passage in order, challenge an inference and link a competing claim. The command line and the local FastAPI application share one SQLite workspace. Select a project by ID when several share a file. HTTP requests require a host-issued token. The [operator guide](docs/project-operations.md) covers installation, commands and API access.
 
 The [review plugin](plugins/review/README.md) prepares instructions for a reviewer and checks citations against the passages you supply. You choose a review task, give each passage a short name and submit a finding with its citations.
 

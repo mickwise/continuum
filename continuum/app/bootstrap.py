@@ -12,18 +12,19 @@ from pathlib import Path
 from fastapi import Depends, FastAPI
 
 from .auth import require_access
-from .projects import ProjectService, open_project
+from .db import database
+from .projects import ProjectService
 from .projects.routes import router as project_routes
 
 
 def create_app(path: Path, *, token: str) -> FastAPI:
     """
-    Construct a local ASGI application for one trusted project location.
+    Construct a local ASGI application for one trusted workspace.
 
     Parameters
     ----------
     path : pathlib.Path
-        Existing or prospective SQLite project file chosen by the host.
+        Existing or prospective SQLite workspace chosen by the host.
     token : str
         Host-generated bearer token shared privately with the local client.
 
@@ -58,8 +59,8 @@ def create_app(path: Path, *, token: str) -> FastAPI:
         ValueError, OSError
             The configured path cannot be used.
         """
-        with open_project(path) as service:
-            yield {"projects": service}
+        with database(path) as workspace:
+            yield {"projects": ProjectService(workspace)}
 
     app = FastAPI(
         title="Continuum",

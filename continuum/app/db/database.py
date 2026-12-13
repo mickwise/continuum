@@ -1,5 +1,5 @@
 """
-Manage SQLite engines and short project transactions.
+Manage SQLite engines and short workspace transactions.
 
 Use a stable local path with working SQLite locks and hard links. Separate
 URI modes keep ordinary reads physically read-only. Neither engine creates
@@ -15,11 +15,13 @@ import sqlite3
 from tempfile import TemporaryDirectory
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import sessionmaker
 
-from ..errors import (
-    InvalidProject, ProjectBusy, ProjectMissing, ProjectUnavailable, RecoveryRequired,
+from .errors import (
+    DatabaseBusy, DatabaseMissing, DatabaseUnavailable, InvalidDatabase, RecoveryRequired,
 )
+from .schema import VERSION, WorkspaceSession, initialize, version
 
 
 _SIDECARS = ("-journal", "-wal", "-shm")
@@ -61,7 +63,7 @@ def _engine(path: Path, *, write: bool) -> Engine:
 @dataclass(frozen=True)
 class Database:
     """
-    Provide transaction scopes for one trusted project path.
+    Provide transaction scopes for one trusted workspace path.
 
     Parameters
     ----------
@@ -71,21 +73,26 @@ class Database:
         Application-owned, read-only engine.
     writer : sqlalchemy.engine.Engine
         Application-owned, read-write engine.
+    sessions : sqlalchemy.orm.sessionmaker
+        Factory bound to the selected access mode at transaction entry.
 
     Attributes
     ----------
     path : pathlib.Path
         Target of exclusive publication.
     reader, writer : sqlalchemy.engine.Engine
-        Shared connection factories. Every operation gets a new connection.
+        Access modes for the same file.
+    sessions : sqlalchemy.orm.sessionmaker
+        Single session factory shared across requests.
     """
 
     path: Path
     reader: Engine
     writer: Engine
+    sessions: sessionmaker[WorkspaceSession]
 
     @contextmanager
-    def transaction(self, *, write: bool = False) -> Iterator[Connection]:
+    def transaction(self, *, write: bool = False) -> Iterator[WorkspaceSession]:
         """
         Give one operation a snapshot or a reserved SQLite writer.
 
@@ -97,7 +104,7 @@ class Database:
 
         Yields
         ------
-        sqlalchemy.engine.Connection
+        WorkspaceSession
             Valid only inside this scope. Commit on success, roll back
             on exceptions and always close the connection.
 
@@ -105,76 +112,110 @@ class Database:
         ------
         RecoveryRequired
             SQLite needs explicit write access for journal rollback.
-        ProjectBusy
+        DatabaseBusy
             Another transaction retained a conflicting lock.
-        InvalidProject
-            SQLite reported corruption or a foreign file format.
-        ProjectMissing
+        InvalidDatabase
+            The header or catalog is unsupported, or SQLite reported corruption.
+        DatabaseMissing
             SQLite could not open the file and the filesystem confirms its absence.
-        ProjectUnavailable
+        DatabaseUnavailable
             The connection, operation or commit failed for another reason.
         """
         engine = self.writer if write else self.reader
+        with self._session(engine, write=write) as session:
+            session.version = version(session.connection())
+            yield session
+
+    @contextmanager
+    def _session(self, engine: Engine, *, write: bool) -> Iterator[WorkspaceSession]:
+        """
+        Apply the same transaction policy to live and staged databases.
+
+        Parameters
+        ----------
+        engine : sqlalchemy.engine.Engine
+            Owner-selected connection source for the appropriate file mode.
+        write : bool
+            Reserve a writer before any state-dependent check when true.
+
+        Yields
+        ------
+        WorkspaceSession
+            Fresh transaction, rolled back on failure and closed on exit.
+
+        Raises
+        ------
+        DatabaseError
+            A driver or transaction failure occurred. The public transaction
+            documents how file, recovery and lock failures are distinguished.
+        """
         try:
-            with engine.begin() as connection:
+            with self.sessions(bind=engine) as session, session.begin():
+                connection = session.connection()
                 connection.exec_driver_sql("PRAGMA foreign_keys = ON")
                 if connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one() != 1:
-                    raise ProjectUnavailable()
+                    raise DatabaseUnavailable()
                 connection.exec_driver_sql("PRAGMA trusted_schema = OFF")
                 connection.exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
-                yield connection
+                yield session
         except sa.exc.SQLAlchemyError as error:
             code = getattr(getattr(error, "orig", None), "sqlite_errorcode", 0) or 0
             if not write and code == sqlite3.SQLITE_READONLY_ROLLBACK:
                 raise RecoveryRequired() from error
             if code & 255 in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
-                raise ProjectBusy() from error
+                raise DatabaseBusy() from error
             if code & 255 in (sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_CORRUPT):
-                raise InvalidProject() from error
+                raise InvalidDatabase() from error
             if code & 255 == sqlite3.SQLITE_CANTOPEN:
                 try:
                     self.path.stat()
                 except FileNotFoundError:
-                    raise ProjectMissing() from error
+                    raise DatabaseMissing() from error
                 except OSError:
                     pass
-            raise ProjectUnavailable() from error
+            raise DatabaseUnavailable() from error
 
     @contextmanager
-    def provision(self) -> Iterator[Connection]:
+    def provision(self) -> Iterator[WorkspaceSession]:
         """
         Publish an initialized file exclusively after the transaction closes.
 
         Yields
         ------
-        sqlalchemy.engine.Connection
+        WorkspaceSession
             Reserved writer on a disposable private file beside the target.
 
         Raises
         ------
         FileExistsError
-            The project or a reserved companion name is occupied.
+            The workspace or a reserved companion name is occupied.
         OSError
             Staging, linking or cleanup failed. A failure during cleanup
-            after publication can leave a complete project at the target.
-        ProjectUnavailable
+            after publication can leave a complete workspace at the target.
+        DatabaseError
             SQLite could not initialize the private file.
         """
         if any(self.path.with_name(self.path.name + suffix).exists(follow_symlinks=False)
                for suffix in _SIDECARS):
             raise FileExistsError("Occupied SQLite companion name")
         with TemporaryDirectory(dir=self.path.parent) as directory:
-            staged = Path(directory) / "project.sqlite3"
+            staged = Path(directory) / "workspace.sqlite3"
             staged.touch(mode=0o600, exist_ok=False)
-            with database(staged) as new, new.transaction(write=True) as connection:
-                yield connection
+            staging = _engine(staged, write=True)
+            try:
+                with self._session(staging, write=True) as session:
+                    initialize(session.connection())
+                    session.version = VERSION
+                    yield session
+            finally:
+                staging.dispose()
             os.link(staged, self.path)
 
 
 @contextmanager
 def database(path: Path) -> Iterator[Database]:
     """
-    Bind two access modes to a single local project for one application.
+    Bind two access modes to a single local workspace for one application.
 
     Parameters
     ----------
@@ -188,18 +229,19 @@ def database(path: Path) -> Iterator[Database]:
 
     Raises
     ------
-    ProjectUnavailable
+    DatabaseUnavailable
         The path is empty or reserved for SQLite companion files.
     OSError
         The path cannot be made absolute.
     """
     if not path.name or "\x00" in os.fspath(path) or path.name.casefold().endswith(_SIDECARS):
-        raise ProjectUnavailable()
+        raise DatabaseUnavailable()
     path = path.absolute()
     reader = _engine(path, write=False)
     writer = _engine(path, write=True)
     try:
-        yield Database(path, reader, writer)
+        sessions = sessionmaker(class_=WorkspaceSession, close_resets_only=False)
+        yield Database(path, reader, writer, sessions)
     finally:
         writer.dispose()
         reader.dispose()

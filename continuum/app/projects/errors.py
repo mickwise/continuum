@@ -30,71 +30,6 @@ class ProjectError(ValueError):
         return self.detail
 
 
-class InvalidProject(ProjectError):
-    """
-    Reject an unsupported format or inconsistent saved records.
-
-    Attributes
-    ----------
-    detail : str
-        Guidance for checking a project before retrying.
-    """
-
-    detail = "Check the project format and integrity against a known good copy."
-
-
-class ProjectUnavailable(ProjectError):
-    """
-    Report an inaccessible project file without revealing its location.
-
-    Attributes
-    ----------
-    detail : str
-        Guidance for checking file availability and permissions.
-    """
-
-    detail = "Check that the project exists and the required file access is available."
-
-
-class ProjectMissing(ProjectUnavailable):
-    """
-    Report that the configured project file is absent.
-
-    Attributes
-    ----------
-    detail : str
-        Guidance for checking the selected project.
-    """
-
-    detail = "The configured project file is missing."
-
-
-class ProjectBusy(ProjectError):
-    """
-    Report contention after SQLite has finished waiting.
-
-    Attributes
-    ----------
-    detail : str
-        Advice to inspect the saved history before another attempt.
-    """
-
-    detail = "The project is busy. Wait for other writers and recheck the history."
-
-
-class RecoveryRequired(ProjectError):
-    """
-    Identify a read that requires explicit SQLite rollback recovery.
-
-    Attributes
-    ----------
-    detail : str
-        Steps to take before retrying a read.
-    """
-
-    detail = "Keep the project and journal together. Request local recovery before retrying."
-
-
 class RecordConflict(ProjectError):
     """
     Identify an ID already in use in the selected project.
@@ -119,3 +54,42 @@ class UnknownClaim(ProjectError):
     """
 
     detail = "Choose a target and any counterclaim from the saved claims in this project."
+
+
+class UnknownProject(ProjectError):
+    """
+    Refuse a project identifier absent from the configured workspace.
+
+    Attributes
+    ----------
+    detail : str
+        Instructions for choosing a saved project.
+    """
+
+    detail = "Choose an ID from the projects in this workspace."
+
+
+class SelectionRequired(ProjectError):
+    """
+    Prevent implicit selection when several projects share a file.
+
+    Attributes
+    ----------
+    detail : str
+        Guidance for supplying the missing identifier.
+    """
+
+    detail = "Several projects share this file. Select a project by UUID."
+
+
+class LegacyProject(ProjectError):
+    """
+    Preserve the single project limit of older formats.
+
+    Attributes
+    ----------
+    detail : str
+        Guidance for creating a separate workspace.
+    """
+
+    detail = "This file holds one legacy project. Create a fresh workspace for multiple projects."

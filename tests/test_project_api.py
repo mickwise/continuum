@@ -14,6 +14,7 @@ Run from the repository root with the test dependencies installed.
     python -B -m pytest -p no:cacheprovider -q tests/test_project_api.py
 """
 
+import json
 import os
 from pathlib import Path
 from secrets import token_urlsafe
@@ -23,7 +24,7 @@ from fastapi.testclient import TestClient
 from httpx2 import Response
 
 from continuum.app.bootstrap import create_app
-from tests.project_support import CLAIM, OBJECTION, check_created, successful_cli
+from tests.project_support import CLAIM, OBJECTION, check_created, run_cli, successful_cli
 
 
 _NAME = {"name": "Register 8731"}
@@ -59,7 +60,7 @@ def _created(response: Response, fields: dict[str, object]) -> dict[str, object]
 
     Parameters
     ----------
-    response : httpx.Response
+    response : httpx2.Response
         Completed POST request with no client-supplied record identity.
     fields : dict of str to object
         Expected public fields after normalization, excluding the new ID.
@@ -86,7 +87,7 @@ def _refused(response: Response, status: int, *private: object) -> None:
 
     Parameters
     ----------
-    response : httpx.Response
+    response : httpx2.Response
         Completed request made with synthetic private markers.
     status : int
         Expected HTTP status of the refusal.
@@ -397,6 +398,8 @@ def test_project_access_requires_host_authorization(tmp_path: Path) -> None:
         claim = successful_cli("claim", path, CLAIM)
         before = path.read_bytes()
         for method, route in (
+            ("GET", "/projects"),
+            ("POST", "/projects"),
             ("GET", "/project"),
             ("POST", "/project"),
             ("POST", "/project/claims"),
@@ -453,3 +456,75 @@ def test_project_diagnostics_stay_on_project_routes(tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="Other feature failed"):
             client.get("/other")
         assert not path.exists()
+
+
+def test_same_file_scope_survives_reopen(tmp_path: Path) -> None:
+    """
+    Separate equally named projects across clients using one workspace.
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Empty directory for a local workspace and disposable CLI input.
+
+    Returns
+    -------
+    None
+        A restarted server and fresh processes inspect both histories.
+
+    Raises
+    ------
+    AssertionError
+        Selection is ambiguous, a foreign link commits or records leak.
+    OSError, ValueError
+        Fixture creation or JSON decoding fails.
+    """
+    path = tmp_path / "shared.sqlite3"
+    with _client(path) as client:
+        first = _created(client.post("/project", json=_NAME), _NAME)
+        second = _created(client.post("/projects", json=_NAME), _NAME)
+        assert first["id"] != second["id"]
+        assert client.get("/projects").json() == [first, second]
+        _refused(client.get("/project"), 409)
+        _refused(client.post("/project/claims", json=CLAIM), 409)
+        left = {"project_id": str(first["id"])}
+        right = {"project_id": str(second["id"])}
+        _refused(client.get("/project?project_id=private-8731"), 422)
+        _refused(client.get("/project", params={"project_id": [first["id"], second["id"]]}), 422)
+        _refused(client.get("/project?project_id=00000000-0000-0000-0000-000000000000"), 404)
+        local = successful_cli("claim", path, CLAIM, project_id=left["project_id"])
+        foreign = _created(
+            client.post("/project/claims", params=right, json=CLAIM),
+            {**CLAIM, "evidence": [CLAIM["evidence"]]},
+        )
+        for change in ({"claim_id": foreign["id"]}, {"counterclaim_id": foreign["id"]}):
+            body = {**OBJECTION, "claim_id": local["id"], **change}
+            _refused(client.post("/project/objections", params=left, json=body), 404)
+        assert run_cli("show", path).returncode == 2
+    with _client(path) as reopened:
+        assert json.loads(run_cli("list", path).stdout) == [first, second]
+        for params, project, claim in ((left, first, local), (right, second, foreign)):
+            expected = {"project": project, "claims": [claim], "objections": []}
+            assert reopened.get("/project", params=params).json() == expected
+            assert successful_cli("show", path, project_id=params["project_id"]) == expected
+        third = successful_cli("add-project", path, "Third")
+        assert reopened.get("/projects").json() == [first, second, third]
+        copied = {**local, "conclusion": "The count is uncertain.", "evidence": [_ROLL]}
+        assert reopened.post("/project/claims", params=right, json=copied).status_code == 201
+        challenge = {
+            **OBJECTION,
+            "claim_id": foreign["id"],
+            "counterclaim_id": copied["id"],
+            "evidence": [_ROLL, OBJECTION["evidence"], _ROLL],
+        }
+        _refused(reopened.post("/project/objections", json=challenge), 409)
+        assert run_cli("object", path, challenge).returncode == 2
+        saved = successful_cli("object", path, challenge, project_id=right["project_id"])
+        _refused(reopened.post("/project/objections", params=right, json=saved), 409)
+    with _client(path) as restarted:
+        for selector, expected in (
+            (left, {"project": first, "claims": [local], "objections": []}),
+            (right, {"project": second, "claims": [foreign, copied], "objections": [saved]}),
+        ):
+            assert restarted.get("/project", params=selector).json() == expected
+            assert successful_cli("show", path, project_id=selector["project_id"]) == expected

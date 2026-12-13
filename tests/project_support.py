@@ -38,26 +38,30 @@ OBJECTION: dict[str, object] = {
 
 
 def run_cli(
-    action: str, project: Path, payload: str | bytes | dict[str, object] | None = None
+    action: str, project: Path, payload: str | bytes | dict[str, object] | None = None,
+    *,
+    project_id: str | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     """
     Run a single project command with disposable inputs and no interactive I/O.
 
-    The caller owns the project path. Each invocation gets a fresh home and
+    The caller owns the workspace path. Each invocation gets a fresh home and
     temporary directory. Removing the input file before the next invocation
     ensures a later read cannot recover evidence from that file.
 
     Parameters
     ----------
     action : str
-        One of the public commands create, claim, object or show.
+        One of create, add-project, list, claim, object or show.
     project : pathlib.Path
         Absolute project file path in an existing pytest temporary directory.
     payload : str or bytes or dict of str to object or None, optional
-        The project name for create. For claim or object, pass a dictionary
+        The project name for create or add-project. For claim or object, pass a dictionary
         or raw JSON bytes to preserve duplicate keys. For show, pass
         "--recover" to allow rollback, an invalid option to test refusal
         or None for a read-only request.
+    project_id : str, optional
+        Select a saved project by UUID. Omit for a single project.
 
     Returns
     -------
@@ -86,6 +90,8 @@ def run_cli(
             args.append(str(source))
         elif payload is not None:
             args.append(payload)
+        if project_id is not None:
+            args.extend(("--project", project_id))
         return subprocess.run(
             args,
             cwd=Path(__file__).resolve().parents[1],
@@ -97,7 +103,9 @@ def run_cli(
 
 
 def successful_cli(
-    action: str, project: Path, payload: str | dict[str, object] | None = None
+    action: str, project: Path, payload: str | dict[str, object] | None = None,
+    *,
+    project_id: str | None = None,
 ) -> dict[str, object]:
     """
     Require a single JSON response and verify every field of a new record.
@@ -110,12 +118,14 @@ def successful_cli(
     Parameters
     ----------
     action : str
-        Successful create, claim, object or show command to exercise.
+        One of create, add-project, claim, object or show.
     project : pathlib.Path
         Absolute project path owned by the calling test.
     payload : str or dict of str to object or None, optional
         Name, record without an ID or "--recover" for explicit rollback.
         Defaults to None for a read-only history request.
+    project_id : str, optional
+        Select a saved project by UUID. Omit for a single project.
 
     Returns
     -------
@@ -135,7 +145,7 @@ def successful_cli(
     OSError, subprocess.TimeoutExpired
         Local execution failed. A write may have committed before failure.
     """
-    result = run_cli(action, project, payload)
+    result = run_cli(action, project, payload, project_id=project_id)
     assert result.returncode == 0, result.stderr
     record = json.loads(result.stdout)
     assert isinstance(record, dict)

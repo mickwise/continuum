@@ -6,13 +6,16 @@ The command line uses the same record parser.
 """
 
 from collections.abc import AsyncIterator, Awaitable, Callable
+from uuid import UUID
 
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, ValidationError
 
+from ..db.errors import (
+    DatabaseBusy, DatabaseError, DatabaseMissing, InvalidDatabase, RecoveryRequired,
+)
 from .errors import (
-    InvalidProject, ProjectBusy, ProjectError, ProjectMissing,
-    RecordConflict, RecoveryRequired, UnknownClaim,
+    LegacyProject, ProjectError, RecordConflict, SelectionRequired, UnknownClaim, UnknownProject,
 )
 from .payloads import parse_record
 from .service import ProjectService
@@ -63,6 +66,36 @@ def json_body[T: BaseModel](model: type[T]) -> Callable[[Request], Awaitable[T]]
     return parse
 
 
+def project_selection(request: Request) -> UUID | None:
+    """
+    Decode one optional project selector without echoing submitted values.
+
+    Parameters
+    ----------
+    request : Request
+        History or append request with at most one project_id parameter.
+
+    Returns
+    -------
+    uuid.UUID or None
+        Requested identity or None for automatic single-project selection.
+
+    Raises
+    ------
+    HTTPException
+        The selector is malformed, misspelled or repeated.
+    """
+    if not request.query_params:
+        return None
+    values = request.query_params.getlist("project_id")
+    if len(values) == 1 and len(request.query_params) == 1:
+        try:
+            return UUID(values[0])
+        except ValueError:
+            pass
+    raise HTTPException(422, "Supply one project_id UUID.")
+
+
 async def project_service(request: Request) -> AsyncIterator[ProjectService]:
     """
     Supply the host's service and translate failures only on project routes.
@@ -84,10 +117,11 @@ async def project_service(request: Request) -> AsyncIterator[ProjectService]:
     """
     try:
         yield request.state.projects
-    except ProjectError as error:
+    except (DatabaseError, ProjectError) as error:
         status = {
-            ProjectMissing: 404, UnknownClaim: 404, RecordConflict: 409,
-            RecoveryRequired: 409, InvalidProject: 409, ProjectBusy: 503,
+            DatabaseMissing: 404, UnknownProject: 404, UnknownClaim: 404,
+            RecordConflict: 409, SelectionRequired: 409, LegacyProject: 409,
+            RecoveryRequired: 409, InvalidDatabase: 409, DatabaseBusy: 503,
         }.get(type(error), 500)
         raise HTTPException(status, str(error)) from None
     except FileExistsError:
