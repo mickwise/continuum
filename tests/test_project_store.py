@@ -470,7 +470,26 @@ def test_competing_writers_share_one_id_namespace(tmp_path: Path) -> None:
     ready = Barrier(2, timeout=10)
 
     def append(record: Claim | Objection) -> bool:
-        """Race a claim or objection against another use of its identifier."""
+        """
+        Race one write against another use of the same identifier.
+
+        Parameters
+        ----------
+        record : Claim or Objection
+            Candidate record for the shared project.
+
+        Returns
+        -------
+        bool
+            True for the committed write and False for a duplicate ID.
+
+        Raises
+        ------
+        threading.BrokenBarrierError
+            Both workers did not reach the barrier within ten seconds.
+        ProjectError
+            A storage error other than an identity conflict occurred.
+        """
         ready.wait()
         try:
             if isinstance(record, Claim):

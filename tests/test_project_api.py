@@ -330,6 +330,11 @@ def test_readonly_project_remains_visible_on_failed_appends(tmp_path: Path) -> N
     tmp_path : pathlib.Path
         Private directory supplied by pytest.
 
+    Returns
+    -------
+    None
+        Check both responses and restore the file mode after inspection.
+
     Raises
     ------
     AssertionError
