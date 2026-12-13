@@ -56,6 +56,19 @@ class ProjectUnavailable(ProjectError):
     detail = "Check that the project exists and the required file access is available."
 
 
+class ProjectMissing(ProjectUnavailable):
+    """
+    Report that the configured project file is absent.
+
+    Attributes
+    ----------
+    detail : str
+        Guidance for checking the selected project.
+    """
+
+    detail = "The configured project file is missing."
+
+
 class ProjectBusy(ProjectError):
     """
     Report contention after SQLite has finished waiting.

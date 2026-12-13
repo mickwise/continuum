@@ -20,7 +20,7 @@ from continuum.project.models import Claim, History, Objection, Project
 
 from .bootstrap import open_project
 from .errors import (
-    InvalidProject, ProjectBusy, ProjectError, ProjectUnavailable,
+    InvalidProject, ProjectBusy, ProjectError, ProjectMissing,
     RecordConflict, RecoveryRequired, UnknownClaim,
 )
 from .payloads import parse_record
@@ -107,7 +107,7 @@ async def _error(request: Request, error: Exception) -> JSONResponse:
     """
     if isinstance(error, ProjectError):
         status = {
-            ProjectUnavailable: 404, UnknownClaim: 404, RecordConflict: 409,
+            ProjectMissing: 404, UnknownClaim: 404, RecordConflict: 409,
             RecoveryRequired: 409, InvalidProject: 409, ProjectBusy: 503,
         }.get(type(error), 500)
         detail = str(error)

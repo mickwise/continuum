@@ -17,7 +17,9 @@ from tempfile import TemporaryDirectory
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from ..errors import InvalidProject, ProjectBusy, ProjectUnavailable, RecoveryRequired
+from ..errors import (
+    InvalidProject, ProjectBusy, ProjectMissing, ProjectUnavailable, RecoveryRequired,
+)
 
 
 _SIDECARS = ("-journal", "-wal", "-shm")
@@ -107,6 +109,8 @@ class Database:
             Another transaction retained a conflicting lock.
         InvalidProject
             SQLite reported corruption or a foreign file format.
+        ProjectMissing
+            SQLite could not open the file and the filesystem confirms its absence.
         ProjectUnavailable
             The connection, operation or commit failed for another reason.
         """
@@ -127,6 +131,15 @@ class Database:
                 raise ProjectBusy() from error
             if code & 255 in (sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_CORRUPT):
                 raise InvalidProject() from error
+            if code & 255 == sqlite3.SQLITE_CANTOPEN:
+                # SQLite also reports CANTOPEN for insufficient permissions.
+                # Only a confirmed absent file should prompt a new project.
+                try:
+                    self.path.stat()
+                except FileNotFoundError:
+                    raise ProjectMissing() from error
+                except OSError:
+                    pass
             raise ProjectUnavailable() from error
 
     @contextmanager

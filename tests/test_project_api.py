@@ -14,9 +14,11 @@ Run from the repository root with the test dependencies installed.
     python -B -m pytest -p no:cacheprovider -q tests/test_project_api.py
 """
 
+import os
 from pathlib import Path
 from uuid import UUID
 
+import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
 
@@ -74,7 +76,7 @@ def _refused(response: Response, status: int, *private: object) -> None:
     response : httpx.Response
         Completed request made with synthetic private markers.
     status : int
-        Expected refusal status, one of 404, 409 and 422.
+        Expected HTTP status of the refusal.
     *private : object
         Additional identifiers or text that must be absent from the detail.
 
@@ -300,3 +302,46 @@ def test_duplicate_keys_reach_validation_before_json_collapse(tmp_path: Path) ->
         project = _created(client.post("/project", json=_NAME), _NAME)
         _refused(client.post("/project/claims", content=ambiguous, headers=headers), 422)
         assert _history(client) == {"project": project, "claims": [], "objections": []}
+
+
+def test_readonly_project_remains_visible_on_failed_appends(tmp_path: Path) -> None:
+    """
+    Keep an existing read-only project distinct from a missing project.
+
+    Create a real database and remove write permission after saving a claim.
+    A fresh client can still read the history. Neither append may report a
+    missing project, leak the path or change a single stored byte.
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Private directory supplied by pytest.
+
+    Raises
+    ------
+    AssertionError
+        The status, disclosure boundary or committed history changed.
+    OSError
+        The file cannot be read or its permissions cannot be restored.
+    """
+    path = tmp_path / "local-8731.sqlite3"
+    with TestClient(create_app(path)) as client:
+        _created(client.post("/project", json=_NAME), _NAME)
+        claim = _created(client.post("/project/claims", json=_CLAIM),
+                         {**_CLAIM, "evidence": [_CLAIM["evidence"]]})
+        original = _history(client)
+    payload = {**_OBJECTION, "claim_id": claim["id"]}
+    data, mode = path.read_bytes(), path.stat().st_mode
+    try:
+        path.chmod(0o400)
+        if os.access(path, os.W_OK):
+            pytest.skip("This account can write to a file with mode 0400.")
+        with TestClient(create_app(path)) as client:
+            assert _history(client) == original
+            for endpoint, record in (("claims", _CLAIM), ("objections", payload)):
+                response = client.post(f"/project/{endpoint}", json=record)
+                _refused(response, 500, path, claim["id"])
+            assert _history(client) == original
+            assert path.read_bytes() == data
+    finally:
+        path.chmod(mode)

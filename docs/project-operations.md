@@ -48,7 +48,7 @@ A trusted host imports `create_app` from [continuum.app.api](../continuum/app/ap
 | `POST /project/objections` | Objection JSON above | 201 and the stored objection |
 | `GET /project` | None | 200 and the read-only history |
 
-Send UTF-8 JSON with `Content-Type: application/json`. Check the response detail on failure. Check missing files or claim IDs on 404, conflicts and recovery on 409, content type on 415, fields on 422 and lock contention on 503. Read the project before retrying a write whose outcome is unknown.
+Send UTF-8 JSON with `Content-Type: application/json`. Check the response detail on failure. Check missing files or claim IDs on 404, conflicts and recovery on 409, content type on 415, fields on 422, access or storage failures on 500 and lock contention on 503. Read the project before retrying a write whose outcome is unknown.
 
 ## Compatibility
 
