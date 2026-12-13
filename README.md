@@ -4,18 +4,7 @@ Continuum is a research workspace in development. Its goal is to let a reader tr
 
 ## What works today
 
-**[Create a local research project](continuum/project/README.md)** and record a claim with the exact passage you used. When a later experiment raises an objection, attach its evidence to the premise, inference or conclusion. Reopen the SQLite file to read both accounts. You decide whether the objection holds.
-
-From the repository root with Python 3.13 in a virtual environment, try this in Bash or Zsh.
-
-```sh
-python -m pip install .
-project_dir="$(mktemp -d)"
-python -m continuum.project create "$project_dir/notes.sqlite3" "Trial timing"
-python -m continuum.project show "$project_dir/notes.sqlite3"
-```
-
-The [walkthrough](continuum/project/README.md) adds evidence and an objection to that project. Use a permanent private directory for work you want to keep. After an interrupted write, try read-only `show` first. If SQLite needs to roll back a transaction, follow the [recovery steps](continuum/project/README.md#recover-an-interrupted-write).
+**[Keep a local research project](continuum/project/README.md)** with cited claims and later objections. Preserve each passage in order, challenge an inference and link a competing claim. Both the command line and the FastAPI application use the same SQLite project. The [operator guide](docs/project-operations.md) covers installation, commands and API access.
 
 The [review plugin](plugins/review/README.md) prepares instructions for a reviewer and checks citations against the passages you supply. You choose a review task, give each passage a short name and submit a finding with its citations.
 

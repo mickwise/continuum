@@ -2,7 +2,7 @@
 
 Use this specification to build and test the workflow. The [local project store](../continuum/project/README.md) persists cited claims and objections. The broader evidence store, runner and controller below remain design targets. Reserve Markdown under `docs/` for agents building the repository. Never load it into a worker prompt.
 
-The local store gives each claim an immutable identity. Each objection names a claim in that file and one part of its argument. Preserve the original claim and its passage when adding new observations. An empty list of objections means only that nobody has recorded one here. Never interpret it as approval or a completed search for contrary evidence. The review plugin's source aliases remain local to one packet.
+The local store gives each claim an immutable identity. Each objection names a claim in that file and one part of its argument. Preserve the original claim and its ordered passages when adding new observations. Record the objection’s own passages and, if present, link a separate counterclaim in this project by ID. An empty list of objections means only that nobody has recorded one here. Never interpret it as approval or a completed search for contrary evidence. The review plugin's source aliases remain local to one packet.
 
 ## Ownership
 
