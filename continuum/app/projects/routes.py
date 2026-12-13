@@ -10,7 +10,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
-from continuum.project.models import Claim, History, Objection, Project
+from continuum.libs.projects.models import Claim, History, Objection, Project
 
 from .service import ProjectService
 from .transport import json_body, project_service

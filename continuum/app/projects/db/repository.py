@@ -19,7 +19,7 @@ Examples
 An in-memory database can exercise the same operations under an explicit
 transaction. The owner closes the connection and disposes of the engine.
 
->>> from continuum.project.models import Passage
+>>> from continuum.libs.projects.models import Passage
 >>> engine = sa.create_engine("sqlite://", connect_args={"isolation_level": None})
 >>> project = Project(name="Example clock")
 >>> log = Passage(source="Register", version="1", locator="Line 3", text="12:00")
@@ -41,7 +41,7 @@ import sqlite3
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
-from continuum.project.models import Claim, History, Objection, Project
+from continuum.libs.projects.models import Claim, History, Objection, Project
 
 from ..errors import InvalidProject, RecordConflict, UnknownClaim
 from . import schema

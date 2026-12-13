@@ -28,7 +28,7 @@ import pytest
 
 from continuum.app.projects import open_project
 from continuum.app.projects.errors import InvalidProject, RecordConflict, UnknownClaim
-from continuum.project.models import Claim, History, Objection, Passage, Project
+from continuum.libs.projects.models import Claim, History, Objection, Passage, Project
 
 
 _V1_SCHEMA = (

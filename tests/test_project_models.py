@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from continuum.project.models import Claim, History, Objection, Passage, Project
+from continuum.libs.projects.models import Claim, History, Objection, Passage, Project
 
 
 _PLAN = {

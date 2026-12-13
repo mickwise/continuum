@@ -12,8 +12,8 @@ Reopen the project to see the original argument alongside the challenge. You dec
 
 ## Use your project
 
-Follow the [installation and operating instructions](../../docs/project-operations.md). The command line and HTTP application share the same project. Your local host supplies access to the HTTP application. Keep the file and its backups private. Save only passages you have permission to retain.
+Follow the [installation and operating instructions](../../../docs/project-operations.md). The command line and HTTP application share the same project. Your local host supplies access to the HTTP application. Keep the file and its backups private. Save only passages you have permission to retain.
 
 ## Recover an interrupted write
 
-Keep the file and all its SQLite companion files together. First read the saved history to see whether the write committed. If the application asks for recovery, close other connections and follow the [recovery procedure](../../docs/project-operations.md#recovery). Inspect the result before retrying. An interrupted write can finish even when you never receive its reply.
+Keep the file and all its SQLite companion files together. First read the saved history to see whether the write committed. If the application asks for recovery, close other connections and follow the [recovery procedure](../../../docs/project-operations.md#recovery). Inspect the result before retrying. An interrupted write can finish even when you never receive its reply.

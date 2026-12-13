@@ -77,7 +77,7 @@ def run_cli(
         The command exceeded 15 seconds. Its project may have changed.
     """
     with TemporaryDirectory(dir=project.parent) as home:
-        args = [sys.executable, "-B", "-m", "continuum.project", action, str(project)]
+        args = [sys.executable, "-B", "-m", "continuum.app.projects", action, str(project)]
         if isinstance(payload, (dict, bytes)):
             source = Path(home) / "review input.json"
             if isinstance(payload, dict):

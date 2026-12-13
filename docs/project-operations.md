@@ -1,6 +1,6 @@
 # Operate the local project service
 
-Use this guide to run the [project example](../continuum/project/README.md) or connect a trusted local client. Use Python 3.13 in a virtual environment on a local filesystem with SQLite locking and hard links. Install with `python -m pip install .` from the repository root.
+Use this guide to run the [project example](../continuum/libs/projects/README.md) or connect a trusted local client. Use Python 3.13 in a virtual environment on a local filesystem with SQLite locking and hard links. Install with `python -m pip install .` from the repository root.
 
 ## Command line
 
@@ -9,7 +9,7 @@ In Bash or Zsh choose a fresh directory. This example generates disposable recor
 ```sh
 folder="$(mktemp -d)"
 db="$folder/notes.sqlite3"
-python -m continuum.project create "$db" "Trial timing"
+python -m continuum.app.projects create "$db" "Trial timing"
 cat > "$folder/claim.json" <<'JSON'
 {
   "premise": "The trial started at noon.",
@@ -21,7 +21,7 @@ cat > "$folder/claim.json" <<'JSON'
   ]
 }
 JSON
-python -m continuum.project claim "$db" "$folder/claim.json" > "$folder/result.json"
+python -m continuum.app.projects claim "$db" "$folder/claim.json" > "$folder/result.json"
 id="$(python -c 'import json,sys; print(json.load(sys.stdin)["id"])' < "$folder/result.json")"
 cat > "$folder/objection.json" <<JSON
 {
@@ -31,8 +31,8 @@ cat > "$folder/objection.json" <<JSON
   "evidence": [{"source":"Trial log","version":"2","locator":"Line 2","text":"Stop 12:10"}]
 }
 JSON
-python -m continuum.project object "$db" "$folder/objection.json"
-python -m continuum.project show "$db"
+python -m continuum.app.projects object "$db" "$folder/objection.json"
+python -m continuum.app.projects show "$db"
 ```
 
 Expect one claim, two original passages and a separate objection with the later passage. Success prints one JSON document. Input or storage failures exit 2 with a diagnostic on standard error. Keep input and output private.
@@ -65,14 +65,16 @@ Send UTF-8 JSON with `Content-Type: application/json`. Check the response detail
 
 ## Compatibility
 
+Import the [record types](../continuum/libs/projects/models.py) from `continuum.libs.projects.models`. The project commands run under `python -m continuum.app.projects`. These package names replace the earlier development paths. Existing database files and JSON exports keep their formats.
+
 - Each record has a UUID unique within the file. Supply one to recognize your write across retries, or omit it to generate one. Use an existing claim ID for `claim_id`. An optional `counterclaim_id` links another claim in the same file. Its default is null. Choose `premise`, `inference` or `conclusion` for the target.
 - The service accepts one legacy passage object or a nonempty array. Output always uses ordered arrays. Text keeps its whitespace. Blank fields, repeated keys and unknown fields fail validation. Clients expecting a single object must update their readers.
 - A version 1 file stays unchanged on read. Its first successful append upgrades the schema in the write transaction. Back up the closed file before upgrading. Earlier readers can reject version 2 files.
-- The [CLI launcher](../continuum/project/__main__.py) delegates to the application. Python clients should use [open_project](../continuum/app/projects/service.py) and its service in place of the old store module.
+- The [CLI launcher](../continuum/app/projects/__main__.py) delegates to the application. Python clients should use [open_project](../continuum/app/projects/service.py) and its service in place of the old store module.
 
 ## Recovery
 
-Keep SQLite companion files in place. Run `python -m continuum.project show "$db"`. If the diagnostic calls for recovery, close other connections. With write access to the file and directory, run `python -m continuum.project show "$db" --recover`. This allows SQLite to roll back an interrupted transaction. Check the returned records before retrying. Use a known good backup for damaged files or a missing journal.
+Keep SQLite companion files in place. Run `python -m continuum.app.projects show "$db"`. If the diagnostic calls for recovery, close other connections. With write access to the file and directory, run `python -m continuum.app.projects show "$db" --recover`. This allows SQLite to roll back an interrupted transaction. Check the returned records before retrying. Use a known good backup for damaged files or a missing journal.
 
 ## Maintainers
 

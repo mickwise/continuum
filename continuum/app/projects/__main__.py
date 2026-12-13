@@ -1,11 +1,11 @@
 """
-Run the project commands with ``python -m continuum.project``.
+Run the project commands with ``python -m continuum.app.projects``.
 
 The application CLI owns argument parsing, project access and diagnostics.
 Importing this launcher runs no command and opens no project.
 """
 
-from continuum.app.projects.cli import main
+from .cli import main
 
 
 if __name__ == "__main__":

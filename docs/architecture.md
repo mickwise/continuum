@@ -1,12 +1,12 @@
 # How to structure a Continuum change
 
-Follow a [project](../continuum/project/README.md) from [project routes](../continuum/app/projects/routes.py) or [CLI](../continuum/app/projects/cli.py) through the [application service](../continuum/app/projects/service.py) to [SQLAlchemy Core](../continuum/app/projects/db/schema.py). [Bootstrap](../continuum/app/bootstrap.py) builds the FastAPI app and owns startup and shutdown. The frontend is a client of this API and ships separately.
+Follow a [project](../continuum/libs/projects/README.md) from [project routes](../continuum/app/projects/routes.py) or [CLI](../continuum/app/projects/cli.py) through the [application service](../continuum/app/projects/service.py) to [SQLAlchemy Core](../continuum/app/projects/db/schema.py). [Bootstrap](../continuum/app/bootstrap.py) builds the FastAPI app and owns startup and shutdown. The frontend is a client of this API and ships separately.
 
 ## Organize the application by feature
 
 Keep only the package initializer, [authentication](../continuum/app/auth.py) and [application lifecycle](../continuum/app/bootstrap.py) directly under `continuum/app`. Put each resource in a plural package such as `app/projects/`. Place its routes, CLI, transport, input parsing, [errors](../continuum/app/projects/errors.py), service and database together. The package exports the service and its context manager for Python clients. A new feature can add its own router without inheriting another feature's error policy.
 
-Keep independently usable libraries outside the application. The [project records](../continuum/project/models.py) validate a detached history with Pydantic alone. They import neither FastAPI nor SQLAlchemy. The public `python -m continuum.project` launcher delegates to the feature CLI. Only extract shared behavior when there are real consumers with the same contract.
+Put reusable code in `continuum/libs/<feature>/` and use the same plural feature name on both sides. Imports flow from the application to the library. The [project records](../continuum/libs/projects/models.py) validate a detached history with Pydantic alone. They import neither FastAPI nor SQLAlchemy. The [launcher](../continuum/app/projects/__main__.py) for `python -m continuum.app.projects` belongs to the application alongside the CLI. Only extract shared behavior when there are real consumers with the same contract.
 
 ## Trace a user action first
 

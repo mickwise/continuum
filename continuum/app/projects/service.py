@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from continuum.project.models import Claim, History, Objection, Project
+from continuum.libs.projects.models import Claim, History, Objection, Project
 
 from .db import repository
 from .db.engine import Database, database

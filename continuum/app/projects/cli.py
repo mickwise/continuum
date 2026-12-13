@@ -1,7 +1,7 @@
 """
 Create, update or inspect one local research project from the command line.
 
-Run ``python -m continuum.project --help`` for the four commands. A successful
+Run ``python -m continuum.app.projects --help`` for the four commands. A successful
 command writes one JSON document to standard output. Invalid arguments,
 records and project files produce a diagnostic on standard error and exit
 status 2. Diagnostics omit submitted values and paths. Only application
@@ -25,7 +25,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from continuum.project.models import Claim, History, Objection, Project
+from continuum.libs.projects.models import Claim, History, Objection, Project
 
 from .errors import ProjectError, RecoveryRequired
 from .payloads import parse_record
@@ -47,7 +47,7 @@ def _parser() -> argparse.ArgumentParser:
         show accepts the optional recovery flag.
     """
     parser = argparse.ArgumentParser(
-        prog="python -m continuum.project",
+        prog="python -m continuum.app.projects",
         description="Record claims and objections in a local SQLite project. "
         "Each command prints one JSON document.",
         allow_abbrev=False,
@@ -190,7 +190,7 @@ def main() -> None:
     except RecoveryRequired:
         parser.error(
             "SQLite needs to roll back an interrupted write. Keep the project and its "
-            "journal together. Run 'python -m continuum.project show PATH --recover' "
+            "journal together. Run 'python -m continuum.app.projects show PATH --recover' "
             "with write access."
         )
     except ProjectError as error:

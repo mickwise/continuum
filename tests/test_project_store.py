@@ -28,7 +28,7 @@ import pytest
 
 from continuum.app.projects import open_project
 from continuum.app.projects.errors import RecordConflict
-from continuum.project.models import Claim, History, Objection, Project
+from continuum.libs.projects.models import Claim, History, Objection, Project
 
 
 _NAME = "  Clock display  "
