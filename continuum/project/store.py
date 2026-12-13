@@ -18,7 +18,9 @@ Use a local filesystem with SQLite locking and hard links. Keep project
 paths stable and reserve the -journal, -wal and -shm files beside each
 project for SQLite alone. The format checks do not authenticate files or
 detect arbitrary edits made outside this API. After an interruption,
-reopen the project and check the record ID before retrying.
+call `load` and check the record ID before retrying. If SQLite requires
+rollback, keep the journal in place and use `load(path, recover=True)`
+on the intended project with write access.
 
 Examples
 --------
@@ -44,6 +46,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 
 import sqlalchemy as sa
@@ -83,6 +86,25 @@ _objection = sa.Table(
     sa.Column("reason", sa.Text, nullable=False),
     sa.Column("evidence", sa.JSON, nullable=False),
 )
+
+
+class RecoveryRequired(ValueError):
+    """
+    Report that SQLite needs write access to roll back an interrupted write.
+
+    A read-only load leaves the hot journal in place. The caller decides
+    whether to allow recovery on this file before inspecting its history.
+
+    Parameters
+    ----------
+    message : str
+        Recovery guidance without the project path or contents.
+
+    Attributes
+    ----------
+    args : tuple of str
+        The message supplied by the store.
+    """
 
 
 def _check_path(path: Path) -> None:
@@ -136,6 +158,8 @@ def _transaction(path: Path, *, write: bool) -> Iterator[Connection]:
 
     Raises
     ------
+    RecoveryRequired
+        SQLite reported SQLITE_READONLY_ROLLBACK during a read-only request.
     ValueError
         The filename is invalid, the file could not be opened, SQLite
         refused the operation or a uniqueness or foreign key check failed.
@@ -164,7 +188,13 @@ def _transaction(path: Path, *, write: bool) -> Iterator[Connection]:
             yield connection
     except sa.exc.IntegrityError:
         raise ValueError("Duplicate record ID or unknown claim ID") from None
-    except sa.exc.SQLAlchemyError:
+    except sa.exc.SQLAlchemyError as error:
+        if (
+            not write
+            and isinstance(error, sa.exc.DBAPIError)
+            and getattr(error.orig, "sqlite_errorcode", None) == sqlite3.SQLITE_READONLY_ROLLBACK
+        ):
+            raise RecoveryRequired("SQLite needs rollback. Retry load with recover=True.") from None
         raise ValueError("Cannot open or process this project file") from None
     finally:
         engine.dispose()
@@ -372,17 +402,25 @@ def add_objection(path: Path, objection: Objection) -> None:
     _append(path, Objection.model_validate(objection))
 
 
-def load(path: Path) -> History:
+def load(path: Path, *, recover: bool = False) -> History:
     """
-    Read and validate the complete project in one read-only snapshot.
+    Read and validate a snapshot, optionally allowing SQLite recovery.
 
     The connection closes before the caller receives the frozen history.
-    A failed read returns no partial history and does not modify the file.
+    A failed read returns no partial history. With explicit recovery,
+    SQLite may roll back an interrupted transaction before the store can
+    validate the file, even if validation then fails. Neither mode creates
+    a project, appends records or retries an interrupted operation.
 
     Parameters
     ----------
     path : pathlib.Path
         Existing readable project file.
+    recover : bool, optional
+        False by default for a read-only snapshot. True opens the existing
+        file for writing so SQLite can restore the last committed state.
+        Keep the corresponding journal beside the database and allow write
+        access to both the file and its directory.
 
     Returns
     -------
@@ -392,13 +430,17 @@ def load(path: Path) -> History:
 
     Raises
     ------
+    RecoveryRequired
+        A read-only request encountered a hot rollback journal.
     ValueError
-        The file is absent, unsupported or unreadable, or the records
-        do not constitute a valid history.
+        The recovery flag is invalid, the file is absent, unsupported or
+        unreadable, recovery failed or the history is invalid.
     OSError
         The absolute path could not be determined.
     """
-    with _transaction(path, write=False) as connection:
+    if not isinstance(recover, bool):
+        raise ValueError("The recovery flag must be a boolean")
+    with _transaction(path, write=recover) as connection:
         project = _read_project(connection)
         claims = sa.select(*_claim.c[1:]).order_by(_claim.c.ordinal)
         objections = sa.select(*_objection.c[1:]).order_by(_objection.c.ordinal)

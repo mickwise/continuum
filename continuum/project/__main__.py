@@ -6,6 +6,10 @@ command writes one JSON document to standard output. Invalid arguments,
 records and project files produce a diagnostic on standard error and exit
 status 2. Diagnostics omit submitted values, paths and exception text.
 
+``show PATH`` opens the project read-only. After an interrupted write,
+``show PATH --recover`` allows SQLite to roll back the unfinished transaction.
+Both commands return the committed history without appending a record.
+
 Examples
 --------
 Create and reopen a disposable project without relying on a particular UUID.
@@ -37,7 +41,7 @@ from continuum.project.models import Claim, History, Objection, Project
 
 def _parser() -> argparse.ArgumentParser:
     """
-    Describe the positional arguments for each project operation.
+    Describe the arguments for each project operation.
 
     Parsing errors propagate to the caller for redaction. Building the
     parser neither inspects process arguments nor opens any files.
@@ -46,7 +50,8 @@ def _parser() -> argparse.ArgumentParser:
     -------
     argparse.ArgumentParser
         A new parser with a required command and a project path.
-        Only the two append commands accept a JSON input file.
+        Only the two append commands accept a JSON input file. Only
+        show accepts the optional recovery flag.
     """
     parser = argparse.ArgumentParser(
         prog="python -m continuum.project",
@@ -72,6 +77,13 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("path", type=Path, metavar="PATH", help="SQLite project file")
         if name == "create":
             command.add_argument("name", metavar="NAME", help="Nonblank project name")
+        elif name == "show":
+            command.add_argument(
+                "--recover",
+                action="store_true",
+                help="Allow SQLite to roll back an interrupted write before reading "
+                "the history. Requires write access. The default is read-only.",
+            )
         elif name in {"claim", "object"}:
             fields = (
                 "premise, inference, conclusion and evidence"
@@ -168,14 +180,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     The caller owns the project and input files. The CLI reads and closes
     each input file once. It checks key uniqueness and validates the same
     bytes before appending a record. The store owns database connections
-    and transactions. An output failure after a write leaves the committed
-    change in place.
+    and transactions. Explicit recovery can change the file before project
+    validation. An output failure after a write leaves the committed change
+    in place.
 
     Parameters
     ----------
     argv : sequence of str or None, optional
-        Command and positional arguments without the program name. The
-        default, None, reads them from the current process.
+        Command and arguments without the program name. The default,
+        None, reads them from the current process. Pass ``--recover``
+        with ``show`` to permit rollback on the existing project.
 
     Returns
     -------
@@ -202,7 +216,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         if args.command == "create":
             result = store.create(args.path, args.name)
         elif args.command == "show":
-            result = store.load(args.path)
+            result = store.load(args.path, recover=args.recover)
         else:
             payload = args.json_file.read_bytes()
             try:
@@ -221,6 +235,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         parser.error("The project file already exists. Choose a new path.")
     except OSError:
         parser.error("Cannot access a file. Check the paths and permissions.")
+    except store.RecoveryRequired:
+        parser.error(
+            "SQLite needs to roll back an interrupted write. Keep the project and its "
+            "journal together. Run 'python -m continuum.project show PATH --recover' "
+            "with write access."
+        )
     except ValueError:
         hints = {
             "create": "Check the project name and destination directory.",

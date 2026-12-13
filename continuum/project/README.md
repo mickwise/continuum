@@ -71,13 +71,24 @@ python -m continuum.project show "$db"
 | `create PATH NAME` | New project with its ID and name. Choose a new file in an existing directory. |
 | `claim PATH JSON_FILE` | Saved claim with its ID and one passage. |
 | `object PATH JSON_FILE` | Saved objection with its ID and the ID of an existing claim in this file. Choose `premise`, `inference` or `conclusion`. |
-| `show PATH` | Project and both collections in insertion order within each collection. |
+| `show PATH` | Read-only snapshot of the project and both collections in insertion order within each collection. |
+| `show PATH --recover` | Let SQLite recover the existing file with write access and return the same kind of snapshot. No records are appended. |
 
 Pass one UTF-8 JSON object per input file. Supply every field shown in the example. Repeated keys, extra fields and blank text are invalid. Omit the record's own `id` to generate a UUID, or supply a fresh UUID. IDs must be unique within the file. An objection needs a claim ID even when the two passages are identical. A source name from a [review packet](../../plugins/review/README.md) has meaning only in that packet. Use a stable source reference, version and specific location here.
 
-A successful command prints one JSON document. An input or storage error exits with code 2 and a diagnostic on standard error. Check the path, access, project format, input fields and IDs. If a write was interrupted or you lost its response, run `show` before retrying. Repeating input without a fixed ID can create a second observation.
+A successful command prints one JSON document. An input or storage error exits with code 2 and a diagnostic on standard error. Check the path, access, project format, input fields and IDs.
 
 Treat the database, input files and printed passages as private. Store only permitted excerpts. Use a local disk with SQLite locking and hard links. Keep a separate backup with the database closed. Leave SQLite's companion files alone. These commands do not verify the source, decide a dispute, import a desktop workspace or contact a model.
+
+## Recover an interrupted write
+
+If a write was interrupted or you lost its response, run `python -m continuum.project show "$db"` before retrying. Keep the database and its SQLite companion files together at their original paths. If the message recommends `--recover`, close other connections to this project and run the following command with write access to the file and its directory.
+
+```sh
+python -m continuum.project show "$db" --recover
+```
+
+SQLite can roll back an unfinished transaction before the store validates the project. Use this option only on the intended project. It cannot repair a damaged file or restore a missing journal. Check the returned history for the record before deciding whether to retry. Repeating input without a fixed ID can create a second observation.
 
 ## Maintain the component
 

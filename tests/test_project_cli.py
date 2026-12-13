@@ -1,10 +1,10 @@
 """
 Check project persistence and objection scope through the command line.
 
-Each command starts a new Python interpreter. The only persistent input
-between commands is the project file under pytest's temporary directory.
-The expected records come from invented public examples, independent of
-the project's model and storage implementations.
+Each command starts a new Python interpreter. Only the SQLite project
+and its recovery journal persist between commands in pytest's temporary
+directory. The expected records come from invented public examples,
+independent of the project's model and storage implementations.
 
 Examples
 --------
@@ -15,11 +15,16 @@ Run from the repository root with the project dependencies installed.
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from textwrap import dedent
 from uuid import UUID
+
+import pytest
 
 
 _CLAIM: dict[str, object] = {
@@ -63,8 +68,8 @@ def _run(
         Absolute project file path in an existing pytest temporary directory.
     payload : str or bytes or dict of str to object or None, optional
         The project name for create. For claim or object, pass a dictionary
-        or raw JSON bytes to preserve duplicate keys. The default is None
-        for show, which takes no additional argument.
+        or raw JSON bytes to preserve duplicate keys. For show, pass
+        "--recover" to allow rollback or None for a read-only request.
 
     Returns
     -------
@@ -120,7 +125,8 @@ def _success(
     project : pathlib.Path
         Absolute project path owned by the calling test.
     payload : str or dict of str to object or None, optional
-        Name or record without an ID. Defaults to None for a history read.
+        Name, record without an ID or "--recover" for explicit rollback.
+        Defaults to None for a read-only history request.
 
     Returns
     -------
@@ -144,7 +150,7 @@ def _success(
     assert result.returncode == 0, result.stderr
     record = json.loads(result.stdout)
     assert isinstance(record, dict)
-    if payload is not None:
+    if payload is not None and action != "show":
         identity = record.get("id")
         assert isinstance(identity, str)
         assert UUID(identity).version == 4
@@ -190,6 +196,84 @@ def test_reopen_claim_with_a_later_objection(tmp_path: Path) -> None:
     objection = _success("object", path, {**_OBJECTION, "claim_id": claim["id"]})
     assert len({project["id"], claim["id"], objection["id"]}) == 3
     assert _success("show", path) == {**original, "objections": [objection]}
+
+
+def test_show_recovers_interrupted_append(tmp_path: Path) -> None:
+    """
+    Require explicit rollback after an interrupted claim append.
+
+    A writer spills dirty pages before exiting without a commit. SQLite
+    must confirm that its rollback journal is hot. A read-only request
+    must leave it intact and recommend explicit recovery. Recovery must
+    preserve both committed records and never create a missing project.
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Pytest-owned directory for the disposable project and journal.
+
+    Returns
+    -------
+    None
+        The recovered history is checked again in a fresh process.
+
+    Raises
+    ------
+    AssertionError
+        The spill, guidance or history is incorrect, or a file was created.
+    ValueError
+        A successful command emitted invalid JSON or a malformed UUID.
+    OSError, sqlite3.Error, subprocess.SubprocessError
+        Local execution or inspection failed. A hot journal may remain.
+    """
+    path = tmp_path / "interrupted.sqlite3"
+    project = _success("create", path, "Reading room")
+    claim = _success("claim", path, _CLAIM)
+    objection = _success("object", path, {**_OBJECTION, "claim_id": claim["id"]})
+    original = {"project": project, "claims": [claim], "objections": [objection]}
+    size = path.stat().st_size
+    writer = dedent("""
+        import os
+        import sqlite3
+        import sys
+        import uuid
+
+        db = sqlite3.connect(sys.argv[1])
+        db.execute("PRAGMA journal_mode=DELETE")
+        db.execute("PRAGMA cache_size=3")
+        db.execute("PRAGMA cache_spill=ON")
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            "INSERT INTO claim (id, premise, inference, conclusion, evidence) "
+            "SELECT ?, ?, inference, conclusion, evidence FROM claim",
+            (uuid.uuid4().hex, "x" * 1_048_576),
+        )
+        os._exit(0)
+    """)
+    subprocess.run([sys.executable, "-I", "-B", "-c", writer, str(path)], check=True, timeout=15)
+    assert path.stat().st_size > size
+    journal = path.with_name(path.name + "-journal")
+    before = journal.read_bytes()
+    assert len(before) > 512
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
+        with pytest.raises(sqlite3.OperationalError) as error:
+            db.execute("PRAGMA schema_version")
+        assert error.value.sqlite_errorcode == sqlite3.SQLITE_READONLY_ROLLBACK
+
+    refused = _run("show", path)
+    assert refused.returncode == 2
+    assert refused.stdout == b""
+    assert journal.read_bytes() == before
+    assert b"--recover" in refused.stderr
+    assert b"Traceback" not in refused.stderr
+    assert _success("show", path, "--recover") == original
+    assert _success("show", path) == original
+
+    missing = tmp_path / "absent.sqlite3"
+    refused = _run("show", missing, "--recover")
+    assert refused.returncode == 2
+    assert refused.stdout == b""
+    assert not missing.exists()
 
 
 def test_escaped_duplicate_passage_key_preserves_history(tmp_path: Path) -> None:

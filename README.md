@@ -15,7 +15,7 @@ python -m continuum.project create "$project_dir/notes.sqlite3" "Trial timing"
 python -m continuum.project show "$project_dir/notes.sqlite3"
 ```
 
-The [walkthrough](continuum/project/README.md) adds evidence and an objection to that project. Use a permanent private directory for work you want to keep.
+The [walkthrough](continuum/project/README.md) adds evidence and an objection to that project. Use a permanent private directory for work you want to keep. After an interrupted write, try read-only `show` first. If SQLite needs to roll back a transaction, follow the [recovery steps](continuum/project/README.md#recover-an-interrupted-write).
 
 The [review plugin](plugins/review/README.md) prepares instructions for a reviewer and checks citations against the passages you supply. You choose a review task, give each passage a short name and submit a finding with its citations.
 
