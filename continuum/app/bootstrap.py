@@ -1,50 +1,75 @@
 """
-Build the project application once for each client lifetime.
+Build the HTTP application and own its resources from startup to shutdown.
 
-A command opens a scope for its invocation. A server opens one at startup
-and exits it at shutdown. Importing this module performs no I/O.
-
-Examples
---------
->>> from tempfile import TemporaryDirectory
->>> with TemporaryDirectory() as folder:
-...     file = Path(folder) / "clock.sqlite3"
-...     with open_project(file) as projects:
-...         project = projects.create("Clock observations")
-...     with open_project(file) as reopened:
-...         assert reopened.load().project == project
+The caller supplies the local path and client token before serving requests.
+Importing this module starts no server and opens no database.
 """
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from .db.engine import database
-from .projects import ProjectService
+from fastapi import Depends, FastAPI
+
+from .auth import require_access
+from .errors import ProjectError
+from .projects import ProjectService, open_project
+from .routes.projects import router as project_routes
+from .routes.transport import project_error
 
 
-@contextmanager
-def open_project(path: Path) -> Iterator[ProjectService]:
+def create_app(path: Path, *, token: str) -> FastAPI:
     """
-    Bind the project service to a host-selected path.
+    Construct a local ASGI application for one trusted project location.
 
     Parameters
     ----------
     path : pathlib.Path
-        Local path on a filesystem with SQLite locking and hard links.
+        Existing or prospective SQLite project file chosen by the host.
+    token : str
+        Host-generated bearer token shared privately with the local client.
 
-    Yields
-    ------
-    ProjectService
-        Service available inside this scope. Opening it alone creates
-        no file. Exiting disposes the underlying engines.
+    Returns
+    -------
+    FastAPI
+        Application requiring lifespan startup and shutdown. Blocking
+        storage calls run on worker threads with independent transactions.
 
     Raises
     ------
     ValueError
-        The name is invalid or reserved by SQLite.
-    OSError
-        The location cannot be resolved.
+        The host supplied an invalid token. No project has been opened.
     """
-    with database(path) as storage:
-        yield ProjectService(storage)
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[dict[str, ProjectService]]:
+        """
+        Own connection factories for one server lifetime.
+
+        Parameters
+        ----------
+        app : FastAPI
+            Application started by the host.
+
+        Yields
+        ------
+        dict of str to ProjectService
+            Request state backed by engines disposed at shutdown.
+
+        Raises
+        ------
+        ValueError, OSError
+            The configured path cannot be used.
+        """
+        with open_project(path) as service:
+            yield {"projects": service}
+
+    app = FastAPI(
+        title="Continuum",
+        lifespan=lifespan,
+        dependencies=[Depends(require_access(token))],
+        openapi_url=None,
+    )
+    for error in (ProjectError, FileExistsError, OSError, ValueError):
+        app.add_exception_handler(error, project_error)
+    app.include_router(project_routes)
+    return app

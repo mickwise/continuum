@@ -16,14 +16,14 @@ Run from the repository root with the test dependencies installed.
 
 import os
 from pathlib import Path
-from uuid import UUID
+from secrets import token_urlsafe
 
 import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
 
-from continuum.app.api import create_app
-from tests.test_project_cli import _CLAIM, _OBJECTION, _success
+from continuum.app.bootstrap import create_app
+from tests.project_support import CLAIM, OBJECTION, check_created, successful_cli
 
 
 _NAME = {"name": "Register 8731"}
@@ -33,6 +33,24 @@ _ROLL = {
     "locator": "Totals",
     "text": "  Neuf visiteurs distincts.\r\n",
 }
+
+
+def _client(path: Path) -> TestClient:
+    """
+    Build one authorized in-process client for the test host.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        SQLite location owned by this test.
+
+    Returns
+    -------
+    TestClient
+        Use as a context manager to start and stop the application.
+    """
+    token = token_urlsafe(32)
+    return TestClient(create_app(path, token=token), headers={"Authorization": f"Bearer {token}"})
 
 
 def _created(response: Response, fields: dict[str, object]) -> dict[str, object]:
@@ -59,12 +77,7 @@ def _created(response: Response, fields: dict[str, object]) -> dict[str, object]
         The response contains malformed JSON or an invalid UUID.
     """
     assert response.status_code == 201
-    record = response.json()
-    assert isinstance(record, dict)
-    identity = record.get("id")
-    assert isinstance(identity, str) and UUID(identity).version == 4
-    assert record == {"id": identity, **fields}
-    return record
+    return check_created(response.json(), fields)
 
 
 def _refused(response: Response, status: int, *private: object) -> None:
@@ -158,19 +171,19 @@ def test_late_counterclaim_crosses_transports_and_lifespans(tmp_path: Path) -> N
         CLI execution failed. An earlier operation may have committed.
     """
     path = tmp_path / "counts.sqlite3"
-    with TestClient(create_app(tmp_path / "other.sqlite3")) as other:
+    with _client(tmp_path / "other.sqlite3") as other:
         sibling = _created(other.post("/project", json=_NAME), _NAME)
         separate = {"project": sibling, "claims": [], "objections": []}
-        with TestClient(create_app(path)) as client:
+        with _client(path) as client:
             project = _created(client.post("/project", json=_NAME), _NAME)
             assert project["id"] != sibling["id"]
-            entry = {**_CLAIM, "evidence": [_CLAIM["evidence"], _ROLL]}
+            entry = {**CLAIM, "evidence": [CLAIM["evidence"], _ROLL]}
             claim = _created(client.post("/project/claims", json=entry), entry)
             original = {"project": project, "claims": [claim], "objections": []}
             assert _history(client) == original
-            assert _success("show", path) == original
+            assert successful_cli("show", path) == original
 
-            alternative = _success(
+            alternative = successful_cli(
                 "claim",
                 path,
                 {
@@ -184,17 +197,17 @@ def test_late_counterclaim_crosses_transports_and_lifespans(tmp_path: Path) -> N
             assert _history(client) == paired
             assert _history(other) == separate
             challenge = {
-                **_OBJECTION,
+                **OBJECTION,
                 "claim_id": claim["id"],
                 "counterclaim_id": alternative["id"],
-                "evidence": [_ROLL, _OBJECTION["evidence"]],
+                "evidence": [_ROLL, OBJECTION["evidence"]],
             }
             objection = _created(client.post("/project/objections", json=challenge), challenge)
             expected = {**paired, "objections": [objection]}
             assert _history(client) == expected
         assert _history(other) == separate
-    assert _success("show", path) == expected
-    with TestClient(create_app(path)) as reopened:
+    assert successful_cli("show", path) == expected
+    with _client(path) as reopened:
         assert _history(reopened) == expected
 
 
@@ -228,21 +241,21 @@ def test_refused_links_and_conflicts_leave_both_projects_intact(tmp_path: Path) 
     """
     path = tmp_path / "local-8731.sqlite3"
     other = tmp_path / "other-8731.sqlite3"
-    sibling = _success("create", other, _NAME["name"])
-    foreign = _success("claim", other, _CLAIM)
-    with TestClient(create_app(path)) as client:
+    sibling = successful_cli("create", other, _NAME["name"])
+    foreign = successful_cli("claim", other, CLAIM)
+    with _client(path) as client:
         _refused(client.get("/project"), 404)
-        _refused(client.post("/project/claims", json=_CLAIM), 404)
+        _refused(client.post("/project/claims", json=CLAIM), 404)
         assert not path.exists()
         project = _created(client.post("/project", json=_NAME), _NAME)
         local = _created(
-            client.post("/project/claims", json=_CLAIM),
-            {**_CLAIM, "evidence": [_CLAIM["evidence"]]},
+            client.post("/project/claims", json=CLAIM),
+            {**CLAIM, "evidence": [CLAIM["evidence"]]},
         )
         original = {"project": project, "claims": [local], "objections": []}
         _refused(client.post("/project", json=_NAME), 409)
         _refused(client.post("/project/claims", json=local), 409, local["id"])
-        valid = {**_OBJECTION, "claim_id": local["id"]}
+        valid = {**OBJECTION, "claim_id": local["id"]}
         for changes, status in (
             ({"claim_id": foreign["id"]}, 404),
             ({"counterclaim_id": foreign["id"]}, 404),
@@ -252,14 +265,14 @@ def test_refused_links_and_conflicts_leave_both_projects_intact(tmp_path: Path) 
             ({"id": local["id"]}, 409),
         ):
             refused = client.post("/project/objections", json={**valid, **changes})
-            _refused(refused, status, foreign["id"], local["id"], _OBJECTION["reason"])
+            _refused(refused, status, foreign["id"], local["id"], OBJECTION["reason"])
         assert _history(client) == original
         objection = _created(
             client.post("/project/objections", json=valid),
-            {**valid, "counterclaim_id": None, "evidence": [_OBJECTION["evidence"]]},
+            {**valid, "counterclaim_id": None, "evidence": [OBJECTION["evidence"]]},
         )
         assert _history(client) == {**original, "objections": [objection]}
-    assert _success("show", other) == {"project": sibling, "claims": [foreign], "objections": []}
+    assert successful_cli("show", other) == {"project": sibling, "claims": [foreign], "objections": []}
 
 
 def test_duplicate_keys_reach_validation_before_json_collapse(tmp_path: Path) -> None:
@@ -296,7 +309,7 @@ def test_duplicate_keys_reach_validation_before_json_collapse(tmp_path: Path) ->
         rb'"conclusion":"The book is available.","evidence":[{"source":"Shelf",'
         rb'"version":"2","locator":"A","text":"In 8731","t\u0065xt":"Out 8731"}]}'
     )
-    with TestClient(create_app(path)) as client:
+    with _client(path) as client:
         _refused(client.post("/project", content=duplicate, headers=headers), 422)
         assert not path.exists()
         project = _created(client.post("/project", json=_NAME), _NAME)
@@ -325,23 +338,71 @@ def test_readonly_project_remains_visible_on_failed_appends(tmp_path: Path) -> N
         The file cannot be read or its permissions cannot be restored.
     """
     path = tmp_path / "local-8731.sqlite3"
-    with TestClient(create_app(path)) as client:
+    with _client(path) as client:
         _created(client.post("/project", json=_NAME), _NAME)
-        claim = _created(client.post("/project/claims", json=_CLAIM),
-                         {**_CLAIM, "evidence": [_CLAIM["evidence"]]})
+        claim = _created(client.post("/project/claims", json=CLAIM),
+                         {**CLAIM, "evidence": [CLAIM["evidence"]]})
         original = _history(client)
-    payload = {**_OBJECTION, "claim_id": claim["id"]}
+    payload = {**OBJECTION, "claim_id": claim["id"]}
     data, mode = path.read_bytes(), path.stat().st_mode
     try:
         path.chmod(0o400)
         if os.access(path, os.W_OK):
             pytest.skip("This account can write to a file with mode 0400.")
-        with TestClient(create_app(path)) as client:
+        with _client(path) as client:
             assert _history(client) == original
-            for endpoint, record in (("claims", _CLAIM), ("objections", payload)):
+            for endpoint, record in (("claims", CLAIM), ("objections", payload)):
                 response = client.post(f"/project/{endpoint}", json=record)
                 _refused(response, 500, path, claim["id"])
             assert _history(client) == original
             assert path.read_bytes() == data
     finally:
         path.chmod(mode)
+
+
+def test_project_access_requires_host_authorization(tmp_path: Path) -> None:
+    """
+    Refuse unauthorized operations without revealing or changing a project.
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Empty directory for the host's project and test files.
+
+    Returns
+    -------
+    None
+        Verify refusal before creation and after a legitimate claim is saved.
+
+    Raises
+    ------
+    AssertionError
+        An untrusted client saw a record, changed the file or got a data error.
+    """
+    path = tmp_path / "private.sqlite3"
+    for invalid in ("", "short", "x" * 31 + " ", "λ" * 32):
+        with pytest.raises(ValueError):
+            create_app(path, token=invalid)
+    token = token_urlsafe(32)
+    with TestClient(create_app(path, token=token)) as client:
+        response = client.post("/project", json=_NAME)
+        assert response.status_code == 401
+        assert not path.exists()
+        successful_cli("create", path, _NAME["name"])
+        claim = successful_cli("claim", path, CLAIM)
+        before = path.read_bytes()
+        for method, route in (
+            ("GET", "/project"),
+            ("POST", "/project"),
+            ("POST", "/project/claims"),
+            ("POST", "/project/objections"),
+        ):
+            denied = client.request(method, route, headers={"Authorization": "Bearer rejected"})
+            _refused(denied, 401, claim["id"], "rejected")
+            assert denied.headers["WWW-Authenticate"] == "Bearer"
+        assert path.read_bytes() == before
+    with _client(path) as restarted:
+        _refused(restarted.get("/project", headers={"Authorization": f"Bearer {token}"}), 401, token)
+        assert _history(restarted)["claims"] == [claim]
+        _refused(restarted.post("/project/claims", content="private 8731"), 415)
+        assert path.read_bytes() == before

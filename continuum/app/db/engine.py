@@ -132,8 +132,6 @@ class Database:
             if code & 255 in (sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_CORRUPT):
                 raise InvalidProject() from error
             if code & 255 == sqlite3.SQLITE_CANTOPEN:
-                # SQLite also reports CANTOPEN for insufficient permissions.
-                # Only a confirmed absent file should prompt a new project.
                 try:
                     self.path.stat()
                 except FileNotFoundError:

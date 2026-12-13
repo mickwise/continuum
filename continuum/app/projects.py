@@ -7,12 +7,15 @@ Application errors describe the operation that failed without exposing
 evidence or file paths.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 from continuum.project.models import Claim, History, Objection, Project
 
 from .db import repository
-from .db.engine import Database
+from .db.engine import Database, database
 
 
 @dataclass(frozen=True)
@@ -137,3 +140,40 @@ class ProjectService:
         with self.database.transaction(write=True) as connection:
             repository.append(connection, saved)
         return saved
+
+
+@contextmanager
+def open_project(path: Path) -> Iterator[ProjectService]:
+    """
+    Bind the project service to a host-selected path.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        Local path on a filesystem with SQLite locking and hard links.
+
+    Yields
+    ------
+    ProjectService
+        Service available inside this scope. Opening it alone creates
+        no file. Exiting disposes the underlying engines.
+
+    Raises
+    ------
+    ValueError
+        The name is invalid or reserved by SQLite.
+    OSError
+        The location cannot be resolved.
+
+    Examples
+    --------
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as folder:
+    ...     file = Path(folder) / "clock.sqlite3"
+    ...     with open_project(file) as projects:
+    ...         project = projects.create("Clock observations")
+    ...     with open_project(file) as reopened:
+    ...         assert reopened.load().project == project
+    """
+    with database(path) as storage:
+        yield ProjectService(storage)

@@ -36,7 +36,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from continuum.app.bootstrap import open_project
+from continuum.app.projects import open_project
 from continuum.app.errors import ProjectError, RecoveryRequired
 from continuum.app.payloads import parse_record
 from continuum.project.models import Claim, History, Objection, Project

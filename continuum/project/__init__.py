@@ -2,7 +2,7 @@
 Define immutable claims, objections, projects and their evidence.
 
 Use the models here independently, or open a local project with
-`continuum.app.bootstrap.open_project`. Run `python -m continuum.project`
+`continuum.app.projects.open_project`. Run `python -m continuum.project`
 for command-line access.
 
 Notes

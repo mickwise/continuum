@@ -7,6 +7,10 @@ description: Prepare small Continuum pull requests and handle applicable Devin R
 
 Read the [development contract](../../../AGENTS.md). Apply it to code, tests and documentation. Use the existing authorization for the repository, messages and review service. If a required action would exceed that scope, finish local work and report the exact outstanding action. Never merge on the strength of a clean review.
 
+## Answer every reviewer
+
+Read the conversation, top-level reviews and each inline thread on every update, including comments on obsolete lines. Apply the same triage and verification to human and automated feedback. Reply to each question or request in its original thread after checking for earlier replies. For a top-level comment, reference its link in the conversation. Give the decision, evidence and relevant revision. Leave disputed judgments open. Never treat a code change or a resolved flag as the reply.
+
 ## Prepare the PR
 
 1. Confirm the repository, base, head, existing PR and working changes. Preserve unrelated edits. Split unrelated responsibilities into small PRs that can each be understood and tested. Note dependencies and behavior changes. Audit the diff and commit history for private material.

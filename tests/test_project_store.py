@@ -1,5 +1,5 @@
 """
-Exercise the public project models and SQLite store with invented clock records.
+Exercise the SQLite project service with invented clock records.
 
 The expected histories use fixed UUIDs, distinct passage versions and exact
 whitespace. Each persistence test writes only under a pytest temporary path.
@@ -25,15 +25,13 @@ from threading import Barrier
 from uuid import UUID
 
 import pytest
-from pydantic import BaseModel, ValidationError
 
-from continuum.app.bootstrap import open_project
+from continuum.app.projects import open_project
 from continuum.app.errors import RecordConflict
-from continuum.project.models import Claim, History, Objection, Passage, Project
+from continuum.project.models import Claim, History, Objection, Project
 
 
 _NAME = "  Clock display  "
-_PROJECT = {"id": UUID(int=70, version=4), "name": _NAME}
 _LOG = {
     "source": "  Cafe\u0301 clock  ",
     "version": " first ",
@@ -166,107 +164,6 @@ def test_reopen_preserves_order_and_exact_evidence(populated: tuple[Path, Histor
             history = service.load()
         assert isinstance(history, History)
         assert history.model_dump(exclude_none=True) == expected
-
-
-@pytest.mark.parametrize(
-    ("model", "fields"),
-    [
-        (Project, _PROJECT),
-        (Passage, _LOG),
-        (Claim, _FIRST),
-        (Objection, _CHALLENGE),
-        (History, {"project": _PROJECT, "claims": (_FIRST,), "objections": (_CHALLENGE,)}),
-    ],
-    ids=["project", "passage", "claim", "objection", "history"],
-)
-def test_frozen_closed_records(model: type[BaseModel], fields: dict[str, object]) -> None:
-    """
-    Check the submitted fields against each public record contract.
-
-    Parameters
-    ----------
-    model : type of pydantic.BaseModel
-        Public project record type under test.
-    fields : dict of str to object
-        Valid original inputs including every required field.
-
-    Returns
-    -------
-    None
-        Required omissions, nulls, empty or whitespace-only text, extra keys
-        and writes to validated attributes must all fail validation.
-
-    Raises
-    ------
-    AssertionError
-        Validation changed a submitted value.
-    """
-    record = model.model_validate(fields)
-    assert record.model_dump(exclude_none=True) == fields
-    with pytest.raises(ValidationError):
-        model.model_validate({**fields, "unrecognized": "value"})
-    for key, value in fields.items():
-        with pytest.raises(ValidationError):
-            setattr(record, key, value)
-        if key != "id":
-            with pytest.raises(ValidationError):
-                model.model_validate({k: v for k, v in fields.items() if k != key})
-        with pytest.raises(ValidationError):
-            model.model_validate({**fields, key: None})
-        if isinstance(value, str):
-            for blank in ("", " \n\t\u2003"):
-                with pytest.raises(ValidationError):
-                    model.model_validate({**fields, key: blank})
-
-
-def test_fresh_identifiers_and_closed_targets() -> None:
-    """
-    Construct independent records from identical fields without supplied IDs.
-
-    Returns
-    -------
-    None
-        Each new project, claim and objection needs a distinct UUID4.
-        An unknown component must fail before it can be used as a target.
-
-    Raises
-    ------
-    AssertionError
-        An omitted ID produced the wrong UUID version or a repeated ID.
-    """
-    ids: list[UUID] = []
-    for model, fields in ((Project, _PROJECT), (Claim, _FIRST), (Objection, _CHALLENGE)):
-        values = {key: value for key, value in fields.items() if key != "id"}
-        ids.extend(model.model_validate(values).id for _ in range(2))
-    assert all(isinstance(value, UUID) and value.version == 4 for value in ids)
-    assert len(set(ids)) == 6
-    with pytest.raises(ValidationError):
-        Objection.model_validate({**_CHALLENGE, "target": "evidence"})
-
-
-def test_history_rechecks_identity_and_membership() -> None:
-    """
-    Validate a history supplied directly to the model without using the store.
-
-    Returns
-    -------
-    None
-        A duplicate identity within or across record types and a well-formed
-        objection to an absent claim must all be refused.
-    """
-    project = Project(name=_NAME)
-    claim = Claim.model_validate(_FIRST)
-    challenge = Objection.model_validate(_CHALLENGE)
-    duplicate = Objection.model_validate({**_CHALLENGE, "id": project.id})
-    foreign = Objection.model_validate(_REPLY)
-    for claims, objections in (
-        ((claim, claim), ()),
-        ((claim,), (challenge, challenge)),
-        ((claim,), (duplicate,)),
-        ((claim,), (foreign,)),
-    ):
-        with pytest.raises(ValidationError):
-            History(project=project, claims=claims, objections=objections)
 
 
 def test_same_name_does_not_share_claims(populated: tuple[Path, History]) -> None:

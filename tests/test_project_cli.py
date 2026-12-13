@@ -20,149 +20,11 @@ import subprocess
 import sys
 from contextlib import closing
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from textwrap import dedent
-from uuid import UUID
 
 import pytest
 
-
-_CLAIM: dict[str, object] = {
-    "premise": "The reading room recorded 18 entries.",
-    "inference": "Each entry represents a different visitor.",
-    "conclusion": "Eighteen people visited the reading room.",
-    "evidence": {
-        "source": "Example library register",
-        "version": "May edition",
-        "locator": "Page 2, row 8",
-        "text": "  Salle de lecture — entrées\nTotal: 18  ",
-    },
-}
-_OBJECTION: dict[str, object] = {
-    "target": "inference",
-    "reason": "One visitor can account for more than one recorded entry.",
-    "evidence": {
-        "source": "Example library counting guide",
-        "version": "June edition",
-        "locator": "Section 3, paragraph 1",
-        "text": "Count each entry, including a return after lunch.",
-    },
-}
-
-
-def _run(
-    action: str, project: Path, payload: str | bytes | dict[str, object] | None = None
-) -> subprocess.CompletedProcess[bytes]:
-    """
-    Run a single project command with disposable inputs and no interactive I/O.
-
-    The caller owns the project path. Each invocation gets a fresh home and
-    temporary directory. Removing the input file before the next invocation
-    ensures a later read cannot recover evidence from that file.
-
-    Parameters
-    ----------
-    action : str
-        One of the public commands create, claim, object or show.
-    project : pathlib.Path
-        Absolute project file path in an existing pytest temporary directory.
-    payload : str or bytes or dict of str to object or None, optional
-        The project name for create. For claim or object, pass a dictionary
-        or raw JSON bytes to preserve duplicate keys. For show, pass
-        "--recover" to allow rollback, an invalid option to test refusal
-        or None for a read-only request.
-
-    Returns
-    -------
-    subprocess.CompletedProcess of bytes
-        Exit status and separate standard output and error streams. A refused
-        command returns its status to the caller for inspection.
-
-    Raises
-    ------
-    OSError
-        The temporary input, interpreter or cleanup operation failed.
-    TypeError
-        The supplied fixture cannot be encoded as JSON.
-    ValueError
-        The supplied fixture contains a circular reference.
-    subprocess.TimeoutExpired
-        The command exceeded 15 seconds. Its project may have changed.
-    """
-    with TemporaryDirectory(dir=project.parent) as home:
-        args = [sys.executable, "-B", "-m", "continuum.project", action, str(project)]
-        if isinstance(payload, (dict, bytes)):
-            source = Path(home) / "review input.json"
-            if isinstance(payload, dict):
-                payload = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            source.write_bytes(payload)
-            args.append(str(source))
-        elif payload is not None:
-            args.append(payload)
-        return subprocess.run(
-            args,
-            cwd=Path(__file__).resolve().parents[1],
-            env={"HOME": home, "TMPDIR": home, "PATH": os.defpath, "PYTHONUTF8": "1"},
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=15,
-        )
-
-
-def _success(
-    action: str, project: Path, payload: str | dict[str, object] | None = None
-) -> dict[str, object]:
-    """
-    Require a single JSON response and verify every field of a new record.
-
-    For writes the CLI supplies a version 4 UUID. A legacy passage becomes
-    a one-element array and an omitted counterclaim is null. All submitted
-    text and passage order must survive exactly. The caller compares the
-    history returned by show with the previously accepted records.
-
-    Parameters
-    ----------
-    action : str
-        Successful create, claim, object or show command to exercise.
-    project : pathlib.Path
-        Absolute project path owned by the calling test.
-    payload : str or dict of str to object or None, optional
-        Name, record without an ID or "--recover" for explicit rollback.
-        Defaults to None for a read-only history request.
-
-    Returns
-    -------
-    dict of str to object
-        Decoded project, claim, objection or history from standard output.
-
-    Raises
-    ------
-    AssertionError
-        A command failed, the response changed the supplied record or
-        the generated identifier is missing or has the wrong version.
-    TypeError
-        The supplied fixture cannot be encoded as JSON.
-    ValueError
-        The fixture contains a circular reference, standard output is
-        invalid JSON or the generated ID is malformed.
-    OSError, subprocess.TimeoutExpired
-        Local execution failed. A write may have committed before failure.
-    """
-    result = _run(action, project, payload)
-    assert result.returncode == 0, result.stderr
-    record = json.loads(result.stdout)
-    assert isinstance(record, dict)
-    if payload is not None and action != "show":
-        identity = record.get("id")
-        assert isinstance(identity, str)
-        assert UUID(identity).version == 4
-        fields = {"name": payload} if isinstance(payload, str) else dict(payload)
-        if isinstance(fields.get("evidence"), dict):
-            fields["evidence"] = [fields["evidence"]]
-        if action == "object":
-            fields.setdefault("counterclaim_id", None)
-        assert record == {"id": identity, **fields}
-    return record
+from tests.project_support import CLAIM, OBJECTION, run_cli, successful_cli
 
 
 def _refusal(
@@ -195,7 +57,7 @@ def _refusal(
     TypeError, ValueError
         The fixture could not be encoded as JSON.
     """
-    result = _run(action, project, payload)
+    result = run_cli(action, project, payload)
     assert result.returncode == 2
     assert result.stdout == b""
     assert result.stderr.strip()
@@ -234,14 +96,14 @@ def test_reopen_claim_with_a_later_objection(tmp_path: Path) -> None:
         project may contain a partial history.
     """
     path = tmp_path / "Reading room.sqlite3"
-    project = _success("create", path, "Reading room")
-    claim = _success("claim", path, _CLAIM)
+    project = successful_cli("create", path, "Reading room")
+    claim = successful_cli("claim", path, CLAIM)
     original = {"project": project, "claims": [claim], "objections": []}
-    assert _success("show", path) == original
+    assert successful_cli("show", path) == original
 
-    objection = _success("object", path, {**_OBJECTION, "claim_id": claim["id"]})
+    objection = successful_cli("object", path, {**OBJECTION, "claim_id": claim["id"]})
     assert len({project["id"], claim["id"], objection["id"]}) == 3
-    assert _success("show", path) == {**original, "objections": [objection]}
+    assert successful_cli("show", path) == {**original, "objections": [objection]}
 
 
 def test_reopen_competing_claim_with_ordered_passages(tmp_path: Path) -> None:
@@ -273,15 +135,15 @@ def test_reopen_competing_claim_with_ordered_passages(tmp_path: Path) -> None:
         A subprocess or its temporary input failed. Earlier writes may remain.
     """
     path = tmp_path / "counts.sqlite3"
-    project = _success("create", path, "Visitor counts")
+    project = successful_cli("create", path, "Visitor counts")
     roll = {
         "source": "Example guest list",
         "version": "May edition",
         "locator": "Totals",
         "text": "  Nine distinct visitors signed in.\r\n",
     }
-    entries = _success("claim", path, {**_CLAIM, "evidence": [_CLAIM["evidence"], roll]})
-    visitors = _success(
+    entries = successful_cli("claim", path, {**CLAIM, "evidence": [CLAIM["evidence"], roll]})
+    visitors = successful_cli(
         "claim",
         path,
         {
@@ -291,18 +153,18 @@ def test_reopen_competing_claim_with_ordered_passages(tmp_path: Path) -> None:
             "evidence": [roll],
         },
     )
-    challenge = _success(
+    challenge = successful_cli(
         "object",
         path,
         {
-            **_OBJECTION,
+            **OBJECTION,
             "claim_id": entries["id"],
             "counterclaim_id": visitors["id"],
-            "evidence": [roll, _OBJECTION["evidence"]],
+            "evidence": [roll, OBJECTION["evidence"]],
         },
     )
     assert entries["id"] != visitors["id"]
-    assert _success("show", path) == {
+    assert successful_cli("show", path) == {
         "project": project,
         "claims": [entries, visitors],
         "objections": [challenge],
@@ -338,9 +200,9 @@ def test_show_recovers_interrupted_append(tmp_path: Path) -> None:
         Local execution or inspection failed. A hot journal may remain.
     """
     path = tmp_path / "interrupted.sqlite3"
-    project = _success("create", path, "Reading room")
-    claim = _success("claim", path, _CLAIM)
-    objection = _success("object", path, {**_OBJECTION, "claim_id": claim["id"]})
+    project = successful_cli("create", path, "Reading room")
+    claim = successful_cli("claim", path, CLAIM)
+    objection = successful_cli("object", path, {**OBJECTION, "claim_id": claim["id"]})
     original = {"project": project, "claims": [claim], "objections": [objection]}
     size = path.stat().st_size
     writer = dedent("""
@@ -375,8 +237,8 @@ def test_show_recovers_interrupted_append(tmp_path: Path) -> None:
     assert journal.read_bytes() == before
     assert b"--recover" in diagnostic
     assert b"journal" in diagnostic
-    assert _success("show", path, "--recover") == original
-    assert _success("show", path) == original
+    assert successful_cli("show", path, "--recover") == original
+    assert successful_cli("show", path) == original
 
     missing = tmp_path / "absent.sqlite3"
     _refusal("show", missing, "--recover")
@@ -413,11 +275,11 @@ def test_escaped_duplicate_passage_key_preserves_history(tmp_path: Path) -> None
         Fixture preparation or execution failed. The project may have changed.
     """
     path = tmp_path / "register.sqlite3"
-    project = _success("create", path, "Reading room")
-    claim = _success("claim", path, _CLAIM)
-    objection = _success("object", path, {**_OBJECTION, "claim_id": claim["id"]})
+    project = successful_cli("create", path, "Reading room")
+    claim = successful_cli("claim", path, CLAIM)
+    objection = successful_cli("object", path, {**OBJECTION, "claim_id": claim["id"]})
     original = {"project": project, "claims": [claim], "objections": [objection]}
-    assert _success("show", path) == original
+    assert successful_cli("show", path) == original
     passage = (
         rb'{"source":"Opening log","version":"1","locator":"Row 2",'
         rb'"text":"Open","t\u0065xt":"Closed"}'
@@ -429,7 +291,7 @@ def test_escaped_duplicate_passage_key_preserves_history(tmp_path: Path) -> None
         )
         diagnostic = _refusal("claim", path, ambiguous)
         assert b"Open" not in diagnostic and b"Closed" not in diagnostic
-        assert _success("show", path) == original
+        assert successful_cli("show", path) == original
 
 
 def test_invalid_target_and_foreign_claim_preserve_history(tmp_path: Path) -> None:
@@ -465,13 +327,13 @@ def test_invalid_target_and_foreign_claim_preserve_history(tmp_path: Path) -> No
     """
     first = tmp_path / "first.sqlite3"
     second = tmp_path / "second.sqlite3"
-    project = _success("create", first, "Reading room")
-    sibling = _success("create", second, "Reading room")
-    claim = _success("claim", first, _CLAIM)
-    other = _success("claim", second, _CLAIM)
+    project = successful_cli("create", first, "Reading room")
+    sibling = successful_cli("create", second, "Reading room")
+    claim = successful_cli("claim", first, CLAIM)
+    other = successful_cli("claim", second, CLAIM)
     assert project["id"] != sibling["id"]
     assert claim["id"] != other["id"]
-    correction = _success(
+    correction = successful_cli(
         "object",
         first,
         {
@@ -486,7 +348,7 @@ def test_invalid_target_and_foreign_claim_preserve_history(tmp_path: Path) -> No
             },
         },
     )
-    counterexample = _success(
+    counterexample = successful_cli(
         "object",
         second,
         {
@@ -503,9 +365,9 @@ def test_invalid_target_and_foreign_claim_preserve_history(tmp_path: Path) -> No
     )
     original = {"project": project, "claims": [claim], "objections": [correction]}
     separate = {"project": sibling, "claims": [other], "objections": [counterexample]}
-    assert _success("show", first) == original
-    assert _success("show", second) == separate
-    challenge = {**_OBJECTION, "claim_id": claim["id"]}
+    assert successful_cli("show", first) == original
+    assert successful_cli("show", second) == separate
+    challenge = {**OBJECTION, "claim_id": claim["id"]}
 
     for path, payload in (
         (first, {**challenge, "target": "evidence"}),
@@ -516,9 +378,9 @@ def test_invalid_target_and_foreign_claim_preserve_history(tmp_path: Path) -> No
         diagnostic = _refusal("object", path, payload)
         assert str(claim["id"]).encode() not in diagnostic
         assert str(other["id"]).encode() not in diagnostic
-        assert _success("show", first) == original
-        assert _success("show", second) == separate
+        assert successful_cli("show", first) == original
+        assert successful_cli("show", second) == separate
 
-    accepted = _success("object", first, challenge)
-    assert _success("show", first) == {**original, "objections": [correction, accepted]}
-    assert _success("show", second) == separate
+    accepted = successful_cli("object", first, challenge)
+    assert successful_cli("show", first) == {**original, "objections": [correction, accepted]}
+    assert successful_cli("show", second) == separate

@@ -26,7 +26,7 @@ from uuid import UUID
 
 import pytest
 
-from continuum.app.bootstrap import open_project
+from continuum.app.projects import open_project
 from continuum.app.errors import InvalidProject, RecordConflict, UnknownClaim
 from continuum.project.models import Claim, History, Objection, Passage, Project
 

@@ -1,6 +1,6 @@
 # How to structure a Continuum change
 
-Follow a [project](../continuum/project/README.md) from [HTTP](../continuum/app/api.py) or [CLI](../continuum/app/cli.py) through the [application service](../continuum/app/projects.py) to [SQLAlchemy Core](../continuum/app/db/schema.py). [Bootstrap](../continuum/app/bootstrap.py) owns the database lifetime. The frontend is a client of this API and ships separately.
+Follow a [project](../continuum/project/README.md) from [project routes](../continuum/app/routes/projects.py) or [CLI](../continuum/app/cli.py) through the [application service](../continuum/app/projects.py) to [SQLAlchemy Core](../continuum/app/db/schema.py). [Bootstrap](../continuum/app/bootstrap.py) builds the FastAPI app and owns startup and shutdown. The frontend is a client of this API and ships separately.
 
 ## Trace a user action first
 
@@ -15,9 +15,10 @@ flowchart TD
     S --> R[Persistence operations]
     R --> M[SQLAlchemy tables and indexes]
     M --> DB[(Project database)]
-    B[Application bootstrap] -. supplies service .-> HTTP
-    B -. supplies service .-> CLI
-    B -. supplies transaction factory .-> S
+    B[Application bootstrap] -. registers .-> HTTP
+    B -. lifespan .-> F[open_project]
+    CLI -. command lifetime .-> F
+    F -. supplies transaction factory .-> S
 ```
 
 | Boundary | Responsibility | Review question |
@@ -27,6 +28,10 @@ flowchart TD
 | Database | Declare SQLAlchemy tables or ORM mappings, foreign keys, indexes and migrations. Accept a borrowed connection or session for each query. | Does a failed operation leave the entire prior state intact? |
 | HTTP and CLI | Parse, authorize at the entry boundary, call the service and map typed failures into useful responses. Preserve cause internally and keep private inputs out of responses and logs. | Do both clients apply the same business rules? |
 | Bootstrap | Build resources from trusted configuration. Inject them into the service and release them on shutdown. | Can importing a library create files, start a server or contact a provider? |
+
+Use a [router](https://fastapi.tiangolo.com/tutorial/bigger-applications/) per resource. Each handler calls one service operation. Bootstrap registers [access checks](../continuum/app/auth.py) and [HTTP translation](../continuum/app/routes/transport.py) once. The [lifespan](https://fastapi.tiangolo.com/advanced/events/) opens the service and disposes its engines. The CLI uses the same service factory for one invocation. Opening the service creates no records.
+
+Keep shared sample requests, process setup and response checks in [test support](../tests/project_support.py). Never import fixtures from another test module. Keep assertions specific to an interface in its own tests. Use descriptive names and document the contract in docstrings. Avoid inline code comments.
 
 For example, a command and an HTTP endpoint that add an objection should both call one service operation. The operation records the target claim, challenged step, reason and cited evidence atomically. A missing target must leave no orphaned links. An objection can dispute a premise without asserting a competing theory. When it offers a counterclaim, link the independently identifiable claim and preserve its evidence. The [compatibility contract](project-operations.md#compatibility) covers both legacy inputs and current records.
 
