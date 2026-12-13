@@ -9,12 +9,12 @@ from contextlib import closing
 from pathlib import Path
 from secrets import token_urlsafe
 import sqlite3
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlalchemy.exc import InvalidRequestError
-from fastapi.testclient import TestClient
 
 from continuum.app.bootstrap import create_app
 from continuum.app.db import database, mappings
@@ -190,3 +190,44 @@ def test_failed_creation_never_publishes_a_partial_file(tmp_path: Path) -> None:
             service.create("Trial")
     assert not path.exists()
     assert journal.read_bytes() == b"keep this journal"
+
+
+def test_workspace_checks_stored_counterclaim_before_uuid_decoding(tmp_path: Path) -> None:
+    """
+    Refuse a raw counterclaim key that would normalize to an existing UUID.
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Temporary directory for a workspace with one linked objection.
+
+    Returns
+    -------
+    None
+        A fresh read refuses the altered link without modifying the file.
+
+    Raises
+    ------
+    AssertionError
+        SQLite accepts the altered reference or it reaches a client.
+    sqlite3.Error, OSError, ValueError
+        Creating or inspecting the original history failed.
+    """
+    path = tmp_path / "links.sqlite3"
+    with open_project(path) as service:
+        service.create("Trial")
+        original = service.add_claim(Claim.model_validate(CLAIM))
+        rival = service.add_claim(Claim.model_validate({**CLAIM, "id": UUID(int=0xCD)}))
+        challenge = Objection.model_validate(
+            {**OBJECTION, "claim_id": original.id, "counterclaim_id": rival.id}
+        )
+        service.add_objection(challenge)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA foreign_keys = OFF")
+        db.execute("UPDATE objection SET counterclaim_id = upper(counterclaim_id)")
+        assert db.execute("PRAGMA foreign_key_check").fetchone() is not None
+    before = path.read_bytes()
+    with open_project(path) as reopened:
+        with pytest.raises(InvalidDatabase):
+            reopened.load()
+    assert path.read_bytes() == before

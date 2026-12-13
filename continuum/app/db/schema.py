@@ -35,6 +35,29 @@ class WorkspaceSession(Session):
 
     version: int
 
+    def check_references(self) -> None:
+        """
+        Check stored keys before decoding them into normalized Python values.
+
+        SQLite checks new writes against exact stored keys. A restored file
+        can already contain dangling references, including spellings that
+        would compare equal after conversion to UUIDs.
+
+        Returns
+        -------
+        None
+            All foreign keys in this snapshot resolve without changing data.
+
+        Raises
+        ------
+        InvalidDatabase
+            At least one stored reference has no matching parent key.
+        sqlalchemy.exc.SQLAlchemyError
+            SQLite could not inspect the relationships.
+        """
+        if self.connection().exec_driver_sql("PRAGMA foreign_key_check").first() is not None:
+            raise InvalidDatabase()
+
 
 def _workspace_tables() -> tuple[sa.Table, ...]:
     """

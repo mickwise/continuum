@@ -186,9 +186,9 @@ def load(session: WorkspaceSession, project_id: UUID | None) -> History:
     """
     Reconstruct one validated history in append order.
 
-    The history checks both references inside the selected project.
-    Only version 2 has a separate link table where an orphaned link
-    could escape validation through the outer join.
+    Check raw SQLite relationships before decoding claim IDs or joining
+    optional version 2 links. The detached history then checks membership
+    and record identities inside the selected project.
 
     Parameters
     ----------
@@ -210,6 +210,7 @@ def load(session: WorkspaceSession, project_id: UUID | None) -> History:
         The request identifies no unique project.
     """
     project = _project(session, project_id)
+    session.check_references()
     shared = session.version == VERSION
     layout = schema if shared else legacy
     claim = layout.claim.c
@@ -226,8 +227,6 @@ def load(session: WorkspaceSession, project_id: UUID | None) -> History:
             schema.objection.c.project_id == project.id
         )
     elif session.version == 2:
-        if session.connection().exec_driver_sql("PRAGMA foreign_key_check").first() is not None:
-            raise InvalidDatabase()
         links = legacy.objection_counterclaim
         objections = objections.outerjoin(links).add_columns(links.c.counterclaim_id)
     try:

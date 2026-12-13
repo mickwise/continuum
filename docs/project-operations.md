@@ -78,14 +78,14 @@ Import the [record types](../continuum/libs/projects/models.py) from `continuum.
 
 - A project ID is unique within the file. Claim and objection IDs are unique within their project. Supply one to recognize your write across retries, or omit it to generate one. Use an existing claim ID for `claim_id`. An optional `counterclaim_id` links another claim in the same project. Its default is null. Choose `premise`, `inference` or `conclusion` for the target.
 - The service accepts one legacy passage object or a nonempty array. Output always uses ordered arrays. Text keeps its whitespace. Blank fields, repeated keys and unknown fields fail validation. Clients expecting a single object must update their readers.
-- A version 1 file stays unchanged on read. The first append checks the existing history and upgrades to version 2 in the same transaction. A damaged citation or rejected append leaves version 1 intact. Back up the closed file before upgrading. Version 2 files remain readable and writable. Versions 1 and 2 remain standalone. Adding a project to either is refused without converting the file. Earlier readers can reject newer formats.
+- A version 1 file stays unchanged on read. The first append checks the existing history and upgrades to version 2 in the same transaction. A damaged citation, broken stored reference or rejected append leaves version 1 intact. Back up the closed file before upgrading. Version 2 files remain readable and writable. Versions 1 and 2 remain standalone. Adding a project to either is refused without converting the file. Earlier readers can reject newer formats.
 - The [CLI launcher](../continuum/app/projects/__main__.py) delegates to the application. Python clients should use [open_project](../continuum/app/projects/service.py) and its service in place of the old store module.
 
 ## Recovery
 
 Keep SQLite companion files in place. Run `python -m continuum.app.projects show "$db"`. For a workspace with several projects, add `--project UUID` to both inspection and recovery commands.
 
-If the diagnostic calls for recovery, close other connections. With write access to the file and directory, run `python -m continuum.app.projects show "$db" --recover`. SQLite rolls back interrupted work for the entire file before project selection. If you do not know the ID and see a selection error after recovery, run `python -m continuum.app.projects list "$db"` and inspect the saved project by ID. Check the returned records before retrying. Use a known good backup for damaged files or a missing journal.
+If the diagnostic calls for recovery, close other connections. With write access to the file and directory, run `python -m continuum.app.projects show "$db" --recover`. SQLite rolls back interrupted work for the entire file before project selection. If you do not know the ID and see a selection error after recovery, run `python -m continuum.app.projects list "$db"` and inspect the saved project by ID. Check the returned records before retrying. A broken reference in any project blocks history reads for the workspace. Journal recovery cannot fix inconsistent records. Use a known good backup for damaged files or a missing journal.
 
 ## Maintainers
 

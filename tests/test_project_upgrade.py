@@ -344,3 +344,41 @@ def test_invalid_legacy_evidence_blocks_upgrade(legacy: Path) -> None:
         with pytest.raises(InvalidDatabase):
             service.add_objection(_LINK)
     assert legacy.read_bytes() == before
+
+
+def test_broken_raw_reference_cannot_upgrade(legacy: Path) -> None:
+    """
+    Refuse a version 1 link that matches only after UUID decoding.
+
+    Parameters
+    ----------
+    legacy : pathlib.Path
+        Standalone fixture with a restored objection using uppercase hex.
+
+    Returns
+    -------
+    None
+        The unrelated append and the subsequent inspection both fail.
+        The version 1 file remains byte-identical.
+
+    Raises
+    ------
+    AssertionError
+        The fixture does not have a broken SQLite link or the upgrade commits.
+    sqlite3.Error, OSError
+        Preparing or inspecting the restored file failed.
+    """
+    key = UUID(int=0xAB)
+    with closing(sqlite3.connect(legacy)) as db, db:
+        db.execute("PRAGMA foreign_keys = OFF")
+        db.execute("UPDATE claim SET id = ? WHERE ordinal = 1", (key.hex,))
+        db.execute("UPDATE objection SET claim_id = ?", (key.hex.upper(),))
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == [("objection", 1, "claim", 0)]
+    before = legacy.read_bytes()
+    with open_project(legacy) as service:
+        with pytest.raises(InvalidDatabase):
+            service.add_claim(_SECOND.model_copy(update={"id": UUID(int=88)}))
+    assert legacy.read_bytes() == before
+    with open_project(legacy) as reopened:
+        with pytest.raises(InvalidDatabase):
+            reopened.load()
