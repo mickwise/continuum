@@ -41,9 +41,9 @@ import sqlite3
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
-from continuum.app.errors import InvalidProject, RecordConflict, UnknownClaim
 from continuum.project.models import Claim, History, Objection, Project
 
+from ..errors import InvalidProject, RecordConflict, UnknownClaim
 from . import schema
 
 

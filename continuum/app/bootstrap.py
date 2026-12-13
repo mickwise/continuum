@@ -12,10 +12,8 @@ from pathlib import Path
 from fastapi import Depends, FastAPI
 
 from .auth import require_access
-from .errors import ProjectError
 from .projects import ProjectService, open_project
-from .routes.projects import router as project_routes
-from .routes.transport import project_error
+from .projects.routes import router as project_routes
 
 
 def create_app(path: Path, *, token: str) -> FastAPI:
@@ -69,7 +67,5 @@ def create_app(path: Path, *, token: str) -> FastAPI:
         dependencies=[Depends(require_access(token))],
         openapi_url=None,
     )
-    for error in (ProjectError, FileExistsError, OSError, ValueError):
-        app.add_exception_handler(error, project_error)
     app.include_router(project_routes)
     return app

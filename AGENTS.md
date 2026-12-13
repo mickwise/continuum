@@ -4,7 +4,7 @@ Apply these conventions to repository changes. For a pull request or a review fo
 
 ## Design and boundaries
 
-Apply the [application architecture guide](docs/architecture.md) before implementing a feature. Identify one owner, the operation shared by clients, its transaction boundary and a case that must fail without changing saved work. Explain new abstractions by the problem they solve. Keep the reader's instructions separate from the maintenance contract.
+Apply the [application architecture guide](docs/architecture.md) before implementing a feature. Identify one owner, the operation shared by clients, its transaction boundary and a case that must fail without changing saved work. Group each feature under `continuum/app/<feature>/`, including its errors, service, adapters and persistence. Reserve the application root for lifecycle and authentication. Keep independently reusable libraries outside the application. Explain new abstractions by the problem they solve. Keep the reader's instructions separate from the maintenance contract.
 
 - Keep the engine independent of any research subject, preferred method, model, account or machine. Load constraints from a validated runtime specification. Keep user values, workspaces, research, evidence, transcripts, credentials, screenshots and derived data out of the repository, commits, logs and review messages. Use public, unrelated fixtures. Inspect new files and the full staged diff.
 - An orchestrator sequences operations, owns effects, and decides what happens on error. An executor owns one meaningful operation. A function with one coherent purpose can stand alone. Separate policy from I/O and prefer explicit inputs and return values. Avoid wrappers that just rename an operation.

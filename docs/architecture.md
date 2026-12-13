@@ -1,6 +1,12 @@
 # How to structure a Continuum change
 
-Follow a [project](../continuum/project/README.md) from [project routes](../continuum/app/routes/projects.py) or [CLI](../continuum/app/cli.py) through the [application service](../continuum/app/projects.py) to [SQLAlchemy Core](../continuum/app/db/schema.py). [Bootstrap](../continuum/app/bootstrap.py) builds the FastAPI app and owns startup and shutdown. The frontend is a client of this API and ships separately.
+Follow a [project](../continuum/project/README.md) from [project routes](../continuum/app/projects/routes.py) or [CLI](../continuum/app/projects/cli.py) through the [application service](../continuum/app/projects/service.py) to [SQLAlchemy Core](../continuum/app/projects/db/schema.py). [Bootstrap](../continuum/app/bootstrap.py) builds the FastAPI app and owns startup and shutdown. The frontend is a client of this API and ships separately.
+
+## Organize the application by feature
+
+Keep only the package initializer, [authentication](../continuum/app/auth.py) and [application lifecycle](../continuum/app/bootstrap.py) directly under `continuum/app`. Put each resource in a plural package such as `app/projects/`. Place its routes, CLI, transport, input parsing, [errors](../continuum/app/projects/errors.py), service and database together. The package exports the service and its context manager for Python clients. A new feature can add its own router without inheriting another feature's error policy.
+
+Keep independently usable libraries outside the application. The [project records](../continuum/project/models.py) validate a detached history with Pydantic alone. They import neither FastAPI nor SQLAlchemy. The public `python -m continuum.project` launcher delegates to the feature CLI. Only extract shared behavior when there are real consumers with the same contract.
 
 ## Trace a user action first
 
@@ -29,7 +35,7 @@ flowchart TD
 | HTTP and CLI | Parse, authorize at the entry boundary, call the service and map typed failures into useful responses. Preserve cause internally and keep private inputs out of responses and logs. | Do both clients apply the same business rules? |
 | Bootstrap | Build resources from trusted configuration. Inject them into the service and release them on shutdown. | Can importing a library create files, start a server or contact a provider? |
 
-Use a [router](https://fastapi.tiangolo.com/tutorial/bigger-applications/) per resource. Each handler calls one service operation. Bootstrap registers [access checks](../continuum/app/auth.py) and [HTTP translation](../continuum/app/routes/transport.py) once. The [lifespan](https://fastapi.tiangolo.com/advanced/events/) opens the service and disposes its engines. The CLI uses the same service factory for one invocation. Opening the service creates no records.
+Use a [router](https://fastapi.tiangolo.com/tutorial/bigger-applications/) per resource. Each handler calls one service operation. Bootstrap registers the router and app-wide access checks. The [project dependency](../continuum/app/projects/transport.py) translates project failures within those routes. A failure in another feature must never be reported as a project error. The [lifespan](https://fastapi.tiangolo.com/advanced/events/) opens the service and disposes its engines. The CLI uses the same service factory for one invocation. Opening the service creates no records.
 
 Keep shared sample requests, process setup and response checks in [test support](../tests/project_support.py). Never import fixtures from another test module. Keep assertions specific to an interface in its own tests. Use descriptive names and document the contract in docstrings. Avoid inline code comments.
 
@@ -52,4 +58,5 @@ Write down the dominant read and write shapes. Choose keys and indexes for actua
 
 1. Trace a real success and a refusal through the public entry point. Prove rollback and reopen with the actual database. When relevant, test independent writers, schema changes, interrupted commits and recovery.
 2. State why each boundary exists and what code was reused or removed. Split independently shippable behavior from infrastructure changes. A small change can justify its design in one sentence.
-3. Write the human guide around the task, expected outcome, limits and recovery. Move extended code and implementation detail to a maintainer guide. Document API contracts and examples in the [repository style](../AGENTS.md#one-documentation-standard). Check instructions against the installed package. Distinguish current behavior from proposals.
+3. Trace every new public entry point, framework callback and application helper to a real caller. Remove unreachable handling and speculative adapters. Keep test-only setup in tests. Check the installed package as well as the source tree.
+4. Write the human guide around the task, expected outcome, limits and recovery. Move extended code and implementation detail to a maintainer guide. Document API contracts and examples in the [repository style](../AGENTS.md#one-documentation-standard). Check instructions against the installed package. Distinguish current behavior from proposals.

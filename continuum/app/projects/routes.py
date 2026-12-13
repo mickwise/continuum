@@ -7,13 +7,13 @@ in its thread pool. Each service call owns one transaction.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
-from continuum.app.projects import ProjectService
 from continuum.project.models import Claim, History, Objection, Project
 
-from .transport import json_body, request_schema
+from .service import ProjectService
+from .transport import json_body, project_service
 
 
 router = APIRouter(prefix="/project")
@@ -22,6 +22,11 @@ router = APIRouter(prefix="/project")
 class NewProject(BaseModel):
     """
     Identify a project by name while reserving ID assignment for the service.
+
+    Parameters
+    ----------
+    name : str
+        Name submitted by the local client.
 
     Attributes
     ----------
@@ -33,24 +38,7 @@ class NewProject(BaseModel):
     name: str
 
 
-def project_service(request: Request) -> ProjectService:
-    """
-    Retrieve the service bound to this application.
-
-    Parameters
-    ----------
-    request : Request
-        Request inside the host's application lifespan.
-
-    Returns
-    -------
-    ProjectService
-        Shared service with no open operation or borrowed connection.
-    """
-    return request.state.projects
-
-
-Service = Annotated[ProjectService, Depends(project_service)]
+Service = Annotated[ProjectService, Depends(project_service, scope="function")]
 
 
 @router.get("")
@@ -76,7 +64,7 @@ def show(service: Service) -> History:
     return service.load()
 
 
-@router.post("", status_code=201, openapi_extra=request_schema(NewProject))
+@router.post("", status_code=201)
 def create(service: Service, record: Annotated[NewProject, Depends(json_body(NewProject))]) -> Project:
     """
     Create a project at the configured location.
@@ -101,7 +89,7 @@ def create(service: Service, record: Annotated[NewProject, Depends(json_body(New
     return service.create(record.name)
 
 
-@router.post("/claims", status_code=201, openapi_extra=request_schema(Claim))
+@router.post("/claims", status_code=201)
 def add_claim(service: Service, record: Annotated[Claim, Depends(json_body(Claim))]) -> Claim:
     """
     Save a claim with its ordered evidence.
@@ -126,7 +114,7 @@ def add_claim(service: Service, record: Annotated[Claim, Depends(json_body(Claim
     return service.add_claim(record)
 
 
-@router.post("/objections", status_code=201, openapi_extra=request_schema(Objection))
+@router.post("/objections", status_code=201)
 def add_objection(service: Service, record: Annotated[Objection, Depends(json_body(Objection))]) -> Objection:
     """
     Record a challenge to a saved claim.

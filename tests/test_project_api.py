@@ -411,3 +411,45 @@ def test_project_access_requires_host_authorization(tmp_path: Path) -> None:
         assert _history(restarted)["claims"] == [claim]
         _refused(restarted.post("/project/claims", content="private 8731"), 415)
         assert path.read_bytes() == before
+
+
+def test_project_diagnostics_stay_on_project_routes(tmp_path: Path) -> None:
+    """
+    Leave failures from other resources to their own handlers.
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Directory for the prospective project.
+
+    Returns
+    -------
+    None
+        Check project input guidance and an unrelated failure in one app.
+
+    Raises
+    ------
+    AssertionError
+        A different route receives a project response or a bad name creates a file.
+    """
+    path = tmp_path / "unused.sqlite3"
+    token = token_urlsafe(32)
+    app = create_app(path, token=token)
+
+    @app.get("/other")
+    def other() -> None:
+        """
+        Exercise an unrelated failure in the shared application.
+
+        Raises
+        ------
+        ValueError
+            The other feature failed internally.
+        """
+        raise ValueError("Other feature failed")
+
+    with TestClient(app, headers={"Authorization": f"Bearer {token}"}) as client:
+        _refused(client.post("/project", json={"name": " "}), 422)
+        with pytest.raises(ValueError, match="Other feature failed"):
+            client.get("/other")
+        assert not path.exists()

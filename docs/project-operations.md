@@ -52,7 +52,7 @@ app = create_app(path, token=token)
 
 Run the app on loopback with ASGI lifespan enabled. Give only the intended local client the token over a private channel. Send it on every request as `Authorization: Bearer <token>`. Never log the token or put it in a URL. Missing or incorrect credentials return 401. Restart with a fresh token to revoke access. This grants the client all four operations on one file. There are no individual accounts or roles. The CLI relies on local file permissions.
 
-Startup sets up access to the chosen path. Only an explicit creation request creates a project. Clients cannot select the file.
+The host uses this guide for the four request formats. The local app exposes no OpenAPI or interactive documentation endpoint. Startup sets up access to the chosen path. Only an explicit creation request creates a project. Clients cannot select the file.
 
 | Request | Body | Result |
 |---|---|---|
@@ -68,7 +68,7 @@ Send UTF-8 JSON with `Content-Type: application/json`. Check the response detail
 - Each record has a UUID unique within the file. Supply one to recognize your write across retries, or omit it to generate one. Use an existing claim ID for `claim_id`. An optional `counterclaim_id` links another claim in the same file. Its default is null. Choose `premise`, `inference` or `conclusion` for the target.
 - The service accepts one legacy passage object or a nonempty array. Output always uses ordered arrays. Text keeps its whitespace. Blank fields, repeated keys and unknown fields fail validation. Clients expecting a single object must update their readers.
 - A version 1 file stays unchanged on read. Its first successful append upgrades the schema in the write transaction. Back up the closed file before upgrading. Earlier readers can reject version 2 files.
-- The [CLI launcher](../continuum/project/__main__.py) delegates to the application. Python clients should use [open_project](../continuum/app/projects.py) and its service in place of the old store module.
+- The [CLI launcher](../continuum/project/__main__.py) delegates to the application. Python clients should use [open_project](../continuum/app/projects/service.py) and its service in place of the old store module.
 
 ## Recovery
 

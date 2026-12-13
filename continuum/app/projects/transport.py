@@ -5,36 +5,17 @@ Validate original bytes before a JSON decoder could collapse repeated keys.
 The command line uses the same record parser.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 from fastapi import HTTPException, Request
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
-from ..errors import (
+from .errors import (
     InvalidProject, ProjectBusy, ProjectError, ProjectMissing,
     RecordConflict, RecoveryRequired, UnknownClaim,
 )
-from ..payloads import parse_record
-
-
-def request_schema(model: type[BaseModel]) -> dict:
-    """
-    Describe the input that the original-byte parser validates.
-
-    Parameters
-    ----------
-    model : type of BaseModel
-        Request contract. Nested passages are shared with response schemas.
-
-    Returns
-    -------
-    dict
-        Required JSON request body for the generated API description.
-    """
-    schema = model.model_json_schema(ref_template="#/components/schemas/{model}")
-    schema.pop("$defs", None)
-    return {"requestBody": {"required": True, "content": {"application/json": {"schema": schema}}}}
+from .payloads import parse_record
+from .service import ProjectService
 
 
 def json_body[T: BaseModel](model: type[T]) -> Callable[[Request], Awaitable[T]]:
@@ -82,32 +63,36 @@ def json_body[T: BaseModel](model: type[T]) -> Callable[[Request], Awaitable[T]]
     return parse
 
 
-async def project_error(request: Request, error: Exception) -> JSONResponse:
+async def project_service(request: Request) -> AsyncIterator[ProjectService]:
     """
-    Translate project failures without echoing user data or driver messages.
+    Supply the host's service and translate failures only on project routes.
 
     Parameters
     ----------
     request : Request
-        Failed request. No body or path is logged.
-    error : Exception
-        Application, validation or file error.
+        Request in the active application lifespan.
 
-    Returns
-    -------
-    JSONResponse
-        A single corrective detail with a stable status for each category.
+    Yields
+    ------
+    ProjectService
+        Shared service. Each operation releases its connection before returning.
+
+    Raises
+    ------
+    HTTPException
+        A project operation failed. Only the public guidance crosses HTTP.
     """
-    if isinstance(error, ProjectError):
+    try:
+        yield request.state.projects
+    except ProjectError as error:
         status = {
             ProjectMissing: 404, UnknownClaim: 404, RecordConflict: 409,
             RecoveryRequired: 409, InvalidProject: 409, ProjectBusy: 503,
         }.get(type(error), 500)
-        detail = str(error)
-    elif isinstance(error, FileExistsError):
-        status, detail = 409, "The project or its companion file already exists."
-    elif isinstance(error, OSError):
-        status, detail = 500, "Check access to the configured project directory."
-    else:
-        status, detail = 422, "Check the submitted project name."
-    return JSONResponse({"detail": detail}, status_code=status)
+        raise HTTPException(status, str(error)) from None
+    except FileExistsError:
+        raise HTTPException(409, "The project or its companion file already exists.") from None
+    except OSError:
+        raise HTTPException(500, "Check access to the configured project directory.") from None
+    except ValidationError:
+        raise HTTPException(422, "Check the submitted project name.") from None

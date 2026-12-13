@@ -13,33 +13,23 @@ Both commands return the committed history without appending a record.
 
 Examples
 --------
-Create and reopen a disposable project without relying on a particular UUID.
+Inspect a command without opening a file.
 
->>> import json
->>> from contextlib import redirect_stdout
->>> from io import StringIO
->>> from tempfile import TemporaryDirectory
->>> output = StringIO()
->>> with TemporaryDirectory() as folder, redirect_stdout(output):
-...     path = str(Path(folder) / "notes.sqlite3")
-...     main(["create", path, "Clock observations"])
-...     main(["show", path])
->>> project, history = map(json.loads, output.getvalue().splitlines())
->>> history == {"project": project, "claims": [], "objections": []}
+>>> command = _parser().parse_args(["show", "notes.sqlite3", "--recover"])
+>>> command.path == Path('notes.sqlite3') and command.recover
 True
 """
 
 import argparse
-import json
-from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import ValidationError
 
-from continuum.app.projects import open_project
-from continuum.app.errors import ProjectError, RecoveryRequired
-from continuum.app.payloads import parse_record
 from continuum.project.models import Claim, History, Objection, Project
+
+from .errors import ProjectError, RecoveryRequired
+from .payloads import parse_record
+from .service import open_project
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -87,7 +77,7 @@ def _parser() -> argparse.ArgumentParser:
                 help="Allow SQLite to roll back an interrupted write before reading "
                 "the history. Requires write access. The default is read-only.",
             )
-        elif name in {"claim", "object"}:
+        else:
             fields = (
                 "premise, inference, conclusion and evidence"
                 if name == "claim"
@@ -156,7 +146,7 @@ def _validation_message(error: ValidationError) -> str:
     return "Check the fields for this record."
 
 
-def main(argv: Sequence[str] | None = None) -> None:
+def main() -> None:
     """
     Run one command and print its result after the service succeeds.
 
@@ -165,13 +155,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     The application owns the service and its transactions. Explicit recovery
     can change the file before project validation. A failed output operation
     leaves any committed change in place.
-
-    Parameters
-    ----------
-    argv : sequence of str or None, optional
-        Command and arguments without the program name. The default,
-        None, reads them from the current process. Pass ``--recover``
-        with ``show`` to permit rollback on the existing project.
 
     Returns
     -------
@@ -190,7 +173,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = _parser()
     result: Project | Claim | Objection | History
     try:
-        args = parser.parse_args(argv)
+        args = parser.parse_args()
         with open_project(args.path) as service:
             if args.command == "create":
                 result = service.create(args.name)

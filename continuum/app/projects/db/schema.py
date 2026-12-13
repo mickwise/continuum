@@ -32,7 +32,7 @@ True
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
-from continuum.app.errors import InvalidProject
+from ..errors import InvalidProject
 
 
 _APPLICATION_ID = int.from_bytes(b"CTMP", "big")
